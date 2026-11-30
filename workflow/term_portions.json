@@ -1,0 +1,14 @@
+{
+  "149358.SZ": {
+    "validFrom": "2026-01-22",
+    "knownAt": "2026-01-21",
+    "portions": [
+      {"id": "put", "label": "回售展期", "deadline": "2027-01-22"},
+      {"id": "retained", "label": "未回售", "deadline": "2028-01-22"}
+    ],
+    "sourceRefs": [
+      "https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-01-21/601f0169-42bb-4971-8c2b-bf43c522e9a2.PDF",
+      "https://static.cninfo.com.cn/finalpage/2026-08-28/1225521953.PDF"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "id": "dashboard:d3614aa8-8bb9-4ef7-9030-2ead48231ce3",
+  "title": "信用事件行情图览",
+  "surface": "dashboard",
+  "buildStatus": "complete",
+  "events": [],
+  "meta": {},
+  "queries": {
+    "observatoryEvidence": {
+      "rows": [],
+      "source": {
+        "name": "Bond Observatory",
+        "description": "数据由本机构建注入",
+        "files": []
+      }
+    }
+  }
+}

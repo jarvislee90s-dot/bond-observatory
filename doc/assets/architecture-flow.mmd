@@ -1,0 +1,8 @@
+flowchart TD
+    DM["DM｜逐笔成交与独立估值"] --> Check["按债券代码、日期、<br/>市场与来源核对"]
+    WIND["Wind｜债券资料<br/>日量价、存量与交易日历"] --> Check
+    CB["中债官网｜<br/>共同基准收益率曲线"] --> Check
+    Check --> Select["成交数据按市场和用途<br/>取值，按口径补充"]
+    Select --> Data["汇总已核记录<br/>标记缺口，保留来源"]
+    Data --> Excel["同一数据版本的全量 Excel"]
+    Data --> Web["网页版｜按选券加载行情<br/>和明细"]

@@ -1,0 +1,6 @@
+# 历史 workflow.batch_import 的配置样例。现行一键导入使用九表模板和 workbook_output。
+new_list = "清单/新增取数清单.xlsx"
+tracking_list = "清单/全量跟踪清单.xlsx"
+data_root = "data"
+database = "data/store/observatory.sqlite"
+# dm_root = ".private/dm" # 可覆盖 DM_HISTORY_ROOT
