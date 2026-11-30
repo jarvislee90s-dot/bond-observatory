@@ -5,17 +5,15 @@ from collections import defaultdict
 from datetime import datetime
 import gzip
 import json
-import os
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 import tempfile
 
 from .dm_only import valuations
 from .coverage_audit import audit, write_report
 from .dm_source import normalize_name
-from .export_published_tables import export, load_manifest, quotes
+from .export_published_tables import CANDIDATES, current_pages, export, load_manifest, quotes
+from .incremental_release import build_incremental
 from .import_bond import catalog_item, known_catalog, write, writer_lock
 from .normalize import normalize, number
 from .store import BASE, ROOT, _hash, _validate_bundle, sync
@@ -82,6 +80,7 @@ def merge_batches(code, start, end, dm, dm_files, wind, wind_files, wind_item, c
     target = {'bondCode':code, 'name':wind_item['name'], 'issuer':canonical,
               'fullName':dm['catalog'].get('fullName','')}
     item = catalog_item(target, terms, catalog)
+    item['sourceRefs'] = terms['sourceRefs']
     if wind_item.get('issueMethod') in ('公募', '私募'):
         item['issueMethod'] = wind_item['issueMethod']
     if item.get('name') != wind_item['name'] and item.get('issuer') == wind_item['issuer']:
@@ -241,9 +240,15 @@ def prepare(workbook, batch, curve_workbook=None, curve_target=None):
     rows['市场交易日历'] = [dict(market=m,date=d,is_open=o) for (m,d),o in sorted(calendars.items())]
     start = min(r[1] for r in requests)
     end = max(r[2] for r in requests)
-    manifest = load_manifest(BASE/'pages')
+    try:
+        curve_pages = current_pages()
+    except FileNotFoundError:
+        curve_pages = BASE/'pages'
+    manifest = load_manifest(curve_pages)
     for entry in manifest['shards']:
-        shard = json.loads(gzip.decompress((BASE/'pages'/(entry['path']+'.gz')).read_bytes()))
+        if not entry.get('family'):
+            continue
+        shard = json.loads(gzip.decompress((curve_pages/(entry['path']+'.gz')).read_bytes()))
         rows['基准曲线'].extend(r for r in shard.get('curveNodes',()) if start<=r['date']<=end)
     curve_receipt = []
     if curve_workbook is not None:
@@ -296,27 +301,17 @@ def build_candidate(batch, prepared, curve_workbook=None, curve_target=None):
                     path.write_bytes(raw)
                 stage.rename(final)
         sync(db, imports)
-        env = dict(os.environ)
-        command = [sys.executable, str(ROOT/'site/build.py'), '--bond-files', '--imports', str(imports), '--output', str(batch/'pages')]
-        command.extend(curve_build_arguments(curve_workbook, curve_target))
-        subprocess.run(command, cwd=ROOT, check=True, env=env)
-    with tempfile.TemporaryDirectory(prefix='.full-',dir=batch) as temporary:
-        stage = Path(temporary)/'excel'
-        export(batch/'pages', stage)
-        result = batch/'全量数据'
-        previous = None
-        if result.exists():
-            if (result/'导出回执.json').read_bytes() == (stage/'导出回执.json').read_bytes():
-                return result
-            previous = batch/('全量数据_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
-            result.rename(previous)
-        try:
-            stage.rename(result)
-        except OSError:
-            if previous:
-                previous.rename(result)
-            raise
-    return result
+    registry, nodes = [], []
+    if curve_workbook:
+        from .curve_source import read_curve_workbook
+        registry, nodes, _ = read_curve_workbook(curve_workbook,curve_target)
+        nodes = [row for row in nodes if row['date'] <= curve_target]
+    bundles = [json.loads(files['bundle.json']) for _,_,files in prepared]
+    pages = batch/'pages'
+    build_incremental(pages,bundles,imports,curve_registry=registry,curve_nodes=nodes)
+    final = batch/f"全量数据_{load_manifest(pages)['dateRange']['last'].replace('-','')}.xlsx"
+    export(pages,final,workbook=True)
+    return final
 
 
 def main():
@@ -329,7 +324,7 @@ def main():
     parser.add_argument('--curve-collect-start')
     parser.add_argument('--curve-control-day')
     parser.add_argument('--refresh-curves', action='store_true')
-    parser.add_argument('--save-candidate', action='store_true')
+    parser.add_argument('--save-candidate', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         curve_build_arguments(args.curve_workbook, args.curve_target)
@@ -396,49 +391,41 @@ def main():
     if len(prepared)!=receipt['requested'] or coverage['status'] != '通过':
         filled=batch/'取数结果_待补.xlsx'
     else:
-        filled=args.workbook if args.curve_workbook is None else batch/'取数结果.xlsx'
-    try:
-        write_workbook(filled, rows)
-    except PermissionError:
-        if filled != args.workbook:
-            raise
         filled = batch/'取数结果.xlsx'
-        write_workbook(filled, rows)
-        print('模板正被占用，完整结果已另存。')
+    write_workbook(filled, rows)
     print(f'工作簿：{filled}（{receipt["ready"]}/{receipt["requested"]} 只券两路回执已核对）')
     if len(prepared) != receipt['requested'] or coverage['status'] != '通过':
         return 1
     if args.stage in ('build','all'):
-        folder = build_candidate(batch, prepared, args.curve_workbook, args.curve_target)
-        pages = batch/'pages'
-        export_receipt = json.loads((folder/'导出回执.json').read_bytes())
-        coverage, gaps = audit(requests, ROOT/'data/imports', pages=pages, manifest=load_manifest(pages),
-                               export_receipt=export_receipt)
-        coverage['curves'] = receipt['curves']
-        coverage['curve_refresh'] = refresh_status
-        write_report(batch, coverage, gaps)
-        receipt['coverage'] = coverage['status']
-        write(batch/'批次回执.json', receipt)
-        if coverage['status'] != '通过':
-            print(f'候选未通过覆盖验收：{batch/"覆盖验收.json"}')
-            return 1
-        if args.save_candidate:
-            run = '候选_'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-            deliveries, evidence = ROOT/'.work'/'候选发布包', ROOT/'evidence'/'批次'
-            deliveries.mkdir(parents=True, exist_ok=True)
+        run = '候选_'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+        CANDIDATES.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.candidate-', dir=CANDIDATES) as temporary:
+            stage = Path(temporary)/run
+            stage.mkdir()
+            workbook = build_candidate(stage, prepared, args.curve_workbook, args.curve_target)
+            pages = stage/'pages'
+            export_receipt = json.loads(workbook.with_suffix('.xlsx.receipt.json').read_bytes())
+            coverage, gaps = audit(requests, ROOT/'data/imports', pages=pages, manifest=load_manifest(pages),
+                                   export_receipt=export_receipt)
+            coverage['curves'] = receipt['curves']
+            coverage['curve_refresh'] = refresh_status
+            write_report(batch, coverage, gaps)
+            receipt['coverage'] = coverage['status']
+            write(batch/'批次回执.json', receipt)
+            if coverage['status'] != '通过':
+                target = CANDIDATES/f'{run}_待处理'
+                stage.rename(target)
+                print(f'候选未通过覆盖验收：{batch/"覆盖验收.json"}')
+                return 1
+            evidence = ROOT/'evidence/批次'
             evidence.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix='.candidate-', dir=deliveries) as temporary:
-                stage = Path(temporary)/run
-                shutil.copytree(pages, stage/'pages')
-                shutil.copytree(folder, stage/'全量数据')
-                shutil.copy2(batch/'批次回执.json', stage/'批次回执.json')
-                shutil.copy2(batch/'批次回执.json', evidence/(run+'.json'))
-                for name in ('覆盖验收.json', '覆盖缺口.csv'):
-                    shutil.copy2(batch/name, stage/name)
-                    shutil.copy2(batch/name, evidence/(run+'_'+name))
-                stage.rename(deliveries/run)
-            folder, pages = deliveries/run/'全量数据', deliveries/run/'pages'
-        print(f'全量 Excel：{folder}\n本地网页包：{pages}')
+            for name in ('批次回执.json','覆盖验收.json','覆盖缺口.csv'):
+                shutil.copy2(batch/name,stage/name)
+                shutil.copy2(batch/name,evidence/(run+'_'+name))
+            target = CANDIDATES/run
+            stage.rename(target)
+            write(CANDIDATES/'current-candidate.json',{'release':run,'snapshot':coverage['snapshot']})
+        print(f'全量 Excel：{target/workbook.name}\n本地网页包：{target/"pages"}')
     return 0
 
 

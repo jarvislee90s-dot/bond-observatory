@@ -36,6 +36,7 @@ LEGACY = '历史交易所日量价'
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT/'output'
 RELEASES = ROOT/'data/releases'
+CANDIDATES = ROOT/'.work/候选发布包'
 
 
 def current_release():
@@ -53,21 +54,46 @@ def current_pages():
     return pages
 
 
-def current_workbook():
-    release = current_release()
+def current_workbook(pages=None):
+    pages = pages or current_pages()
+    release = pages.parent
+    return verified_workbook(release, pages, OUTPUT if release.parent == RELEASES else release)
+
+
+def verified_workbook(release, pages, workbook_folder):
     receipt_path, = release.glob('全量数据_*.xlsx.receipt.json')
     receipt = json.loads(receipt_path.read_bytes())
     name = receipt['file']
     if Path(name).name != name or not name.endswith('.xlsx'):
         raise ValueError('全量 Excel 回执中的文件名无效')
-    workbook = (OUTPUT if release.parent == RELEASES else release)/name
-    snapshot, = current_pages().glob('snapshot.*.json')
-    load_manifest(snapshot.parent)
+    workbook = workbook_folder/name
+    snapshot, = pages.glob('snapshot.*.json')
+    load_manifest(pages)
     with workbook.open('rb') as stream:
         if (receipt['snapshot'] != snapshot.name.split('.')[1]
                 or hashlib.file_digest(stream,'sha256').hexdigest() != receipt['sha256']):
             raise ValueError('全量 Excel 与正式快照校验不符')
     return workbook
+
+
+def candidate_release():
+    pointer = CANDIDATES/'current-candidate.json'
+    if not pointer.is_file():
+        raise FileNotFoundError('没有已通过验收的候选，请先运行一键导入')
+    identity = json.loads(pointer.read_bytes())
+    name = identity['release']
+    if not name.startswith('候选_') or Path(name).name != name:
+        raise ValueError('候选版本指针无效')
+    release = (CANDIDATES/name).resolve()
+    if release.parent != CANDIDATES.resolve():
+        raise ValueError('候选版本路径超出候选目录')
+    pages = release/'pages'
+    report = json.loads((release/'覆盖验收.json').read_bytes())
+    snapshot, = pages.glob('snapshot.*.json')
+    if report.get('status') != '通过' or report.get('snapshot') != identity['snapshot'] or snapshot.name.split('.')[1] != identity['snapshot']:
+        raise ValueError('候选指针、快照和验收回执不一致')
+    verified_workbook(release,pages,release)
+    return release
 
 
 def digest(data):
@@ -208,6 +234,8 @@ def export(root, output, only=None, *, workbook=False, observation_windows=None)
         name=e['path']
         if Path(name).name!=name.split('/')[-1] or not name.startswith('data/') or name.count('/')!=1 or not name.endswith('.json'):
             raise ValueError('无效分包路径')
+        if e.get('kind')=='liquidityIndex':
+            continue
         raw=gzip.decompress((root/(name+'.gz')).read_bytes())
         if digest(raw)!=e['sha256']:raise ValueError(f'分包哈希不符：{name}')
         shard=json.loads(raw)
@@ -242,6 +270,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--published',type=Path)
     parser.add_argument('--current-pages',action='store_true')
+    parser.add_argument('--candidate-pages',action='store_true')
+    parser.add_argument('--candidate-workbook',action='store_true')
     parser.add_argument('--current-workbook',action='store_true')
     parser.add_argument('--copy-current',action='store_true')
     parser.add_argument('--output',type=Path)
@@ -251,6 +281,12 @@ def main():
     args=parser.parse_args()
     if args.current_pages:
         print(current_pages())
+    elif args.candidate_pages:
+        print(candidate_release()/'pages')
+    elif args.candidate_workbook:
+        release = candidate_release()
+        receipt, = release.glob('全量数据_*.xlsx.receipt.json')
+        print(release/json.loads(receipt.read_bytes())['file'])
     elif args.current_workbook:
         print(current_workbook())
     elif args.copy_current:

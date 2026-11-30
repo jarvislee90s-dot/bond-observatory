@@ -115,6 +115,7 @@ def collect_one(session,code,start,end,*,stage=STAGING,catalog_item=None):
 
 
 def save_batch(final,item,start,end,days,fields,rows,before,after,reused=None):
+    item = {key:value for key,value in item.items() if key!='sourceRefs'}
     code=item['id']
     market=code.rsplit('.',1)[-1]
     final.parent.mkdir(parents=True,exist_ok=True)

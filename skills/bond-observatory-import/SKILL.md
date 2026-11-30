@@ -50,6 +50,6 @@ description: 按发行人盘点并优选增补债券，或按完整市场代码�
 
 ## 发布与分包诊断
 
-默认预览与导出由 `data/releases/current-release.txt` 指向已核正式目录。最新版全量 Excel 单独保存在 `output/`。候选用 [导出数据.cmd](../../导出数据.cmd) 的 `--full --published "<候选>/pages"` 导出，核对首页引用的快照、导出行数和文件哈希。获授权后按项目约定部署并更新正式指针和同快照 Excel。
+默认预览与导出由 `data/releases/current-release.txt` 指向已核正式目录，最新版正式 Excel 单独保存在 `output/`。一键导入增量沿用正式包，在 `.work/候选发布包/` 生成同快照网页与全量 Excel。验收通过后才更新候选指针。使用 `启动图览.cmd --candidate` 和 `导出数据.cmd --candidate` 读取同一候选。指定其他包时，可用 [导出数据.cmd](../../导出数据.cmd) 的 `--full --published "<候选>/pages"`。获授权后按项目约定部署并更新正式指针和同快照 Excel。
 
 遇到 `Shard unavailable`，先保存失败分包 URL 和 HTTP 状态，核对加载的首页、快照与分包路径是否来自同一部署。对成功返回的分包核对解压内容 SHA-256。旧快照引用的 404 与已有正确分包内的无成交或无面额分开处理。上线后从正式站抽查共享日历、新增券和更新券的日频及逐笔分包，并打开筹码页核对实际加载。

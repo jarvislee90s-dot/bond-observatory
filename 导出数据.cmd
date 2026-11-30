@@ -10,6 +10,8 @@ if not exist ".venv\Scripts\python.exe" (
 )
 if "%~1"=="" (
   ".venv\Scripts\python.exe" -m workflow.export_published_tables --copy-current
+) else if /i "%~1"=="--candidate" (
+  ".venv\Scripts\python.exe" -m workflow.export_published_tables --candidate-workbook
 ) else if /i "%~1"=="--full" (
   call :full %*
 ) else (

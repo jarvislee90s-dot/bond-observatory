@@ -90,6 +90,8 @@ def collect_one(code, start, end, stage=STAGING, *, interest_start=None, single_
     ):
         raise ValueError(f'发行主体不一致：{code}')
     item = dict(existing) if existing else catalog_item(target, {}, catalog)
+    # A staging receipt may only cite files inside its own query interval.
+    item.pop('sourceRefs', None)
     if not existing:
         item['coverage'] = 'DM 中债估值与成交'
     final.parent.mkdir(parents=True, exist_ok=True)

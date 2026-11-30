@@ -4,7 +4,17 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set PYTHONUTF8=1
 set "target=%~1"
-if not defined target for /f "usebackq delims=" %%P in (`".venv\Scripts\python.exe" -m workflow.export_published_tables --current-pages`) do set "target=%%P"
+set "selector=--current-pages"
+if /i "%target%"=="--candidate" (
+    set "target="
+    set "selector=--candidate-pages"
+)
+if not defined target for /f "usebackq delims=" %%P in (`".venv\Scripts\python.exe" -m workflow.export_published_tables %selector%`) do set "target=%%P"
+if not defined target (
+    echo No verified release is available. See the preceding message.
+    pause
+    exit /b 1
+)
 if not exist "%target%\index.html" (
     echo Missing %target%\index.html. Build the site first. See README.md.
     pause
