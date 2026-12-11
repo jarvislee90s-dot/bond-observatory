@@ -1,0 +1,69 @@
+{
+  "source": "data\\releases\\20261126-three-issuers-45",
+  "schema_version": 2,
+  "total_bonds": 24,
+  "mandatory_bonds": [
+    "149975.SZ",
+    "149358.SZ",
+    "148438.SZ",
+    "148775.SZ",
+    "240531.SH",
+    "232480106.IB",
+    "232480033.IB",
+    "232680045.IB",
+    "232480007.IB",
+    "102682614.IB"
+  ],
+  "mandatory_bonds_present": [
+    "102682614.IB",
+    "148438.SZ",
+    "148775.SZ",
+    "149358.SZ",
+    "149975.SZ",
+    "232480007.IB",
+    "232480033.IB",
+    "232480106.IB",
+    "232680045.IB",
+    "240531.SH"
+  ],
+  "extension_bonds": [
+    "012680492.IB",
+    "102585385.IB",
+    "1428023.IB",
+    "148610.SZ",
+    "1928001.IB",
+    "2028052.IB",
+    "2120064.IB",
+    "232480005.IB",
+    "232480006.IB",
+    "232480032.IB",
+    "242680006.IB",
+    "254697.SH",
+    "282402.SH",
+    "283349.SH"
+  ],
+  "table_row_counts": {
+    "bonds": 24,
+    "dm_trades": 8399,
+    "dm_valuations": 2224,
+    "wind_interbank_daily": 5095,
+    "dm_exchange_daily": 133,
+    "historical_outstanding": 6718,
+    "market_calendar": 4380,
+    "curve_registry": 11,
+    "benchmark_curves": 5332,
+    "schema_meta": 1,
+    "import_plans": 0,
+    "import_plan_items": 0
+  },
+  "boundary_checks": {
+    "240531.SH_approx_rows": 1,
+    "240531.SH_approx_ok": true,
+    "232680045.IB_no_trade_rows": 3,
+    "232680045.IB_no_trade_ok": true,
+    "232480007.IB_wind_gap_days": 20,
+    "232480007.IB_wind_gap_ok": true
+  },
+  "file_bytes": 7692288,
+  "sha256": "320a72d35c404ae9e229d281c7dd88dc38a62046d7f4588f5bcfbaa679a77589"
+}
