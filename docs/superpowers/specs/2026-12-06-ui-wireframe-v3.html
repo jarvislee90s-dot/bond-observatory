@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Bond Observatory — 设计线稿 v4（双皮肤：Claude 暖陶液态玻璃 ↔ Codex 纯净亮白）</title>
+<title>Bond Observatory — 设计线稿 v3（定稿版 · 双皮肤：Claude 暖陶液态玻璃 ↔ Codex 纯净亮白）</title>
 <style>
   :root {
     /* L1 Design Tokens — Skin 1: claude-paper (Warm Alabaster + Terracotta + Flat Liquid Glass) */
@@ -58,9 +58,7 @@
     --r-md: 12px;
     --blur: none;
   }
-  html[data-theme="codex-crisp"] body {
-    background: #ffffff;
-  }
+  html[data-theme="codex-crisp"] body { background: #ffffff; }
   html[data-theme="codex-crisp"] .serif {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
     letter-spacing: -0.02em;
@@ -73,62 +71,25 @@
   html[data-theme="codex-crisp"] .tier-legend,
   html[data-theme="codex-crisp"] .cloud-header,
   html[data-theme="codex-crisp"] .kpi,
-  html[data-theme="codex-crisp"] .step {
+  html[data-theme="codex-crisp"] .step,
+  html[data-theme="codex-crisp"] .drawer-panel {
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  html[data-theme="codex-crisp"] .sidebar {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: none;
-  }
-  html[data-theme="codex-crisp"] .nav-item.active {
-    background: #ececef;
-    box-shadow: none;
-    border-color: transparent;
-  }
-  html[data-theme="codex-crisp"] .btn.primary {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #ffffff;
-    box-shadow: 0 1px 2px rgba(37, 99, 235, 0.18);
-  }
-  html[data-theme="codex-crisp"] .btn.primary:hover {
-    background: #1d4ed8;
-    border-color: #1d4ed8;
-  }
-  html[data-theme="codex-crisp"] .seg {
-    background: #f4f4f5;
-  }
-  html[data-theme="codex-crisp"] .seg-btn.active {
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
-  }
-  html[data-theme="codex-crisp"] .step.active {
-    border-color: #2563eb;
-    background: #f8fbff;
-  }
-  html[data-theme="codex-crisp"] .step.active .step-n {
-    background: #2563eb;
-    color: #ffffff;
-  }
-  html[data-theme="codex-crisp"] .banner {
-    background: #f8fafc;
-    border-color: rgba(15, 23, 42, 0.1);
-  }
-  html[data-theme="codex-crisp"] .banner.warn {
-    background: #fffbeb;
-    border-color: rgba(180, 83, 9, 0.22);
-  }
-  html[data-theme="codex-crisp"] .wire-chart {
-    background: #fafafa;
-  }
-  html[data-theme="codex-crisp"] .tier.l1 {
-    background: rgba(37, 99, 235, 0.09);
-    color: #1d4ed8;
-    border-color: rgba(37, 99, 235, 0.25);
-  }
+  html[data-theme="codex-crisp"] .sidebar { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+  html[data-theme="codex-crisp"] .nav-item.active { background: #ececef; box-shadow: none; border-color: transparent; }
+  html[data-theme="codex-crisp"] .btn.primary { background: #2563eb; border-color: #2563eb; color: #ffffff; box-shadow: 0 1px 2px rgba(37, 99, 235, 0.18); }
+  html[data-theme="codex-crisp"] .btn.primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+  html[data-theme="codex-crisp"] .seg { background: #f4f4f5; }
+  html[data-theme="codex-crisp"] .seg-btn.active { background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07); }
+  html[data-theme="codex-crisp"] .step.active { border-color: #2563eb; background: #f8fbff; }
+  html[data-theme="codex-crisp"] .step.active .step-n { background: #2563eb; color: #ffffff; }
+  html[data-theme="codex-crisp"] .banner { background: #f8fafc; border-color: rgba(15, 23, 42, 0.1); }
+  html[data-theme="codex-crisp"] .banner.warn { background: #fffbeb; border-color: rgba(180, 83, 9, 0.22); }
+  html[data-theme="codex-crisp"] .wire-chart { background: #fafafa; }
+  html[data-theme="codex-crisp"] .tier.l1 { background: rgba(37, 99, 235, 0.09); color: #1d4ed8; border-color: rgba(37, 99, 235, 0.25); }
+
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -137,7 +98,6 @@
     font-size: 13px;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
-    /* Soft warm ambient mesh so liquid glass has subtle luminous depth */
     background:
       radial-gradient(900px 520px at 10% 0%, rgba(217, 119, 87, 0.13), transparent 62%),
       radial-gradient(760px 520px at 92% 8%, rgba(124, 158, 194, 0.14), transparent 60%),
@@ -145,45 +105,26 @@
       var(--bg-base);
     min-height: 100vh;
   }
-  .serif {
-    font-family: "Georgia", "Songti SC", "STSong", serif;
-    letter-spacing: -0.015em;
-  }
-  .mono, .num {
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum" 1;
-  }
-  .mono {
-    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-    font-size: 12px;
-  }
+  .serif { font-family: "Georgia", "Songti SC", "STSong", serif; letter-spacing: -0.015em; }
+  .mono, .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+  .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12px; }
 
   /* Top Simulator Strip */
   .sim-bar {
     position: sticky; top: 0; z-index: 40;
     background: rgba(28, 26, 23, 0.88);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    color: #d6d0c6;
-    padding: 7px 18px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    color: #d6d0c6; padding: 7px 18px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    font-size: 12px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
+    font-size: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);
   }
   .sim-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .sim-modes {
-    display: flex; gap: 3px; background: rgba(255,255,255,0.08);
-    padding: 3px; border-radius: 9px;
-  }
-  .sim-btn {
-    border: none; background: transparent; color: #cbc4b8;
-    padding: 4px 11px; border-radius: 7px; cursor: pointer; font-size: 12px; transition: .15s;
-  }
+  .sim-modes { display: flex; gap: 3px; background: rgba(255,255,255,0.08); padding: 3px; border-radius: 9px; }
+  .sim-btn { border: none; background: transparent; color: #cbc4b8; padding: 4px 11px; border-radius: 7px; cursor: pointer; font-size: 12px; transition: .15s; }
   .sim-btn:hover { color: #fff; }
   .sim-btn.active { background: #faf8f4; color: #1c1a17; font-weight: 600; }
   .tier-toggle {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 10px; border-radius: 7px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 7px; cursor: pointer;
     background: rgba(217,119,87,0.18); color: #f6c2ae; border: 1px solid rgba(217,119,87,0.35);
     font-size: 11.5px; font-weight: 500;
   }
@@ -191,10 +132,8 @@
 
   /* Fidelity Badges (L1 / L2 / L3) */
   .tier {
-    display: inline-flex; align-items: center; gap: 4px;
-    font-size: 10px; font-weight: 650; letter-spacing: .2px;
-    padding: 1.5px 6px; border-radius: 5px; vertical-align: middle;
-    margin-left: 6px; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 650; letter-spacing: .2px;
+    padding: 1.5px 6px; border-radius: 5px; vertical-align: middle; margin-left: 6px; white-space: nowrap;
   }
   .tier.l1 { background: rgba(217, 119, 87, 0.14); color: #b54f2f; border: 1px solid rgba(217, 119, 87, 0.32); }
   .tier.l2 { background: rgba(59, 89, 120, 0.11); color: #315070; border: 1px solid rgba(59, 89, 120, 0.25); }
@@ -211,66 +150,42 @@
 
   /* Shell Layout */
   .shell { display: flex; min-height: calc(100vh - 42px); }
-
-  /* Liquid Glass Sidebar */
   .sidebar {
-    width: 226px; flex-shrink: 0;
-    background: var(--glass-sidebar);
+    width: 232px; flex-shrink: 0; background: var(--glass-sidebar);
     backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-    border-right: 1px solid var(--hairline);
-    box-shadow: inset -1px 0 0 rgba(255,255,255,0.55);
-    padding: 18px 12px;
-    display: flex; flex-direction: column; justify-content: space-between;
+    border-right: 1px solid var(--hairline); box-shadow: inset -1px 0 0 rgba(255,255,255,0.55);
+    padding: 18px 12px; display: flex; flex-direction: column; justify-content: space-between;
   }
-  .brand {
-    padding: 2px 10px 18px;
-    display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  }
-  .brand-mark {
-    display: flex; align-items: center; gap: 8px;
-  }
+  .brand { padding: 2px 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .brand-mark { display: flex; align-items: center; gap: 8px; }
   .brand-orb {
     width: 22px; height: 22px; border-radius: 7px;
     background: linear-gradient(135deg, #e08364 0%, #c65d3b 100%);
     box-shadow: inset 0 1px 1px rgba(255,255,255,0.55), 0 2px 6px rgba(201, 100, 66, 0.25);
   }
   .brand-name { font-weight: 650; font-size: 14.5px; color: var(--text); }
-  .brand-tag {
-    font-size: 10px; font-weight: 600; color: var(--text-2);
-    padding: 2px 7px; border-radius: var(--r-pill);
-    background: var(--glass-control); border: 1px solid var(--hairline);
-  }
+  .brand-tag { font-size: 10px; font-weight: 600; color: var(--text-2); padding: 2px 7px; border-radius: var(--r-pill); background: var(--glass-control); border: 1px solid var(--hairline); }
 
   .nav-group { display: flex; flex-direction: column; gap: 3px; }
   .nav-section { font-size: 11px; color: var(--text-3); padding: 14px 10px 4px; font-weight: 500; }
   .nav-item {
     border: 1px solid transparent; background: transparent; color: var(--text-2);
-    text-align: left; padding: 8px 11px; border-radius: 9px;
-    cursor: pointer; font-size: 13px; font-weight: 500;
+    text-align: left; padding: 8px 11px; border-radius: 9px; cursor: pointer; font-size: 13px; font-weight: 500;
     display: flex; align-items: center; justify-content: space-between; transition: .15s;
   }
   .nav-item:hover { background: rgba(255,255,255,0.48); color: var(--text); }
   .nav-item.active {
-    background: var(--glass-card-strong);
-    color: var(--text); font-weight: 600;
-    border-color: var(--hairline);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 2px 8px rgba(28,26,23,0.04);
+    background: var(--glass-card-strong); color: var(--text); font-weight: 600;
+    border-color: var(--hairline); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 2px 8px rgba(28,26,23,0.04);
   }
-  .nav-item.active::before {
-    content: ""; width: 3px; height: 14px; border-radius: 2px;
-    background: var(--terracotta); margin-right: 8px; flex-shrink: 0;
-  }
+  .nav-item.active::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: var(--terracotta); margin-right: 8px; flex-shrink: 0; }
   .nav-label { display: flex; align-items: center; flex: 1; }
 
-  .sidebar-footer {
-    border-top: 1px solid var(--hairline);
-    padding: 12px 10px 2px;
-    display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--text-2);
-  }
+  .sidebar-footer { border-top: 1px solid var(--hairline); padding: 12px 10px 2px; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--text-2); }
   .status-line { display: flex; align-items: center; justify-content: space-between; }
 
   /* Main Canvas */
-  .main { flex: 1; min-width: 0; padding: 22px 30px 44px; max-width: 1220px; }
+  .main { flex: 1; min-width: 0; padding: 22px 30px 44px; max-width: 1240px; }
   .cloud-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 12px 18px; margin-bottom: 18px; border-radius: var(--r-md);
@@ -280,27 +195,17 @@
 
   .page { display: none; }
   .page.active { display: block; }
-  .page-head {
-    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
-    margin-bottom: 16px; flex-wrap: wrap;
-  }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
   .page-title { font-size: 20px; font-weight: 600; margin: 0; color: var(--text); }
   .page-desc { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
 
-  /* Flat Liquid Glass Cards */
-  .card {
-    background: var(--glass-card);
-    backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
-    border: 1px solid var(--hairline);
-    box-shadow: inset 0 1px 0 var(--glass-border), 0 4px 20px rgba(28, 26, 23, 0.03);
-    border-radius: var(--r-md);
-    padding: 18px 20px;
-    margin-bottom: 14px;
+  .card, .drawer-panel {
+    background: var(--glass-card); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+    border: 1px solid var(--hairline); box-shadow: inset 0 1px 0 var(--glass-border), 0 4px 20px rgba(28, 26, 23, 0.03);
+    border-radius: var(--r-md); padding: 18px 20px; margin-bottom: 14px;
   }
-  .card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    margin-bottom: 12px; flex-wrap: wrap;
-  }
+  .drawer-panel { border-left: 3px solid var(--slate); background: var(--glass-card-strong); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
   .card-title { font-size: 14px; font-weight: 600; margin: 0; }
   .sub { font-size: 12px; color: var(--text-2); font-weight: 400; }
 
@@ -308,34 +213,19 @@
   .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
   @media (max-width: 960px) { .shell { flex-direction: column; } .sidebar { width: 100%; } .grid-2, .grid-4 { grid-template-columns: 1fr; } }
 
-  /* Flat Glass Controls */
-  .seg {
-    display: inline-flex; gap: 3px; padding: 3px; border-radius: 10px;
-    background: rgba(31, 29, 26, 0.055);
-    border: 1px solid var(--hairline);
-  }
-  .seg-btn {
-    border: none; background: transparent; color: var(--text-2);
-    padding: 5px 13px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 500; transition: .15s;
-  }
+  /* Controls */
+  .seg { display: inline-flex; gap: 3px; padding: 3px; border-radius: 10px; background: rgba(31, 29, 26, 0.055); border: 1px solid var(--hairline); flex-wrap: wrap; }
+  .seg-btn { border: none; background: transparent; color: var(--text-2); padding: 5px 12px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 500; transition: .15s; }
   .seg-btn:hover { color: var(--text); }
-  .seg-btn.active {
-    background: var(--glass-card-strong); color: var(--text); font-weight: 600;
-    box-shadow: inset 0 1px 0 #fff, 0 1px 3px rgba(28,26,23,0.06);
-  }
+  .seg-btn.active { background: var(--glass-card-strong); color: var(--text); font-weight: 600; box-shadow: inset 0 1px 0 #fff, 0 1px 3px rgba(28,26,23,0.06); }
   .btn {
-    border: 1px solid var(--hairline-strong);
-    background: var(--glass-control);
+    border: 1px solid var(--hairline-strong); background: var(--glass-control);
     backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.85);
-    color: var(--text); padding: 6.5px 13px; border-radius: var(--r-sm);
-    cursor: pointer; font-size: 12px; font-weight: 500; transition: .15s;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.85); color: var(--text);
+    padding: 6.5px 13px; border-radius: var(--r-sm); cursor: pointer; font-size: 12px; font-weight: 500; transition: .15s;
   }
   .btn:hover { background: rgba(255,255,255,0.92); border-color: rgba(31,29,26,0.24); }
-  .btn.primary {
-    background: var(--terracotta); color: #fff; border-color: rgba(197, 101, 69, 0.8);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.32), 0 2px 8px rgba(217, 119, 87, 0.24);
-  }
+  .btn.primary { background: var(--terracotta); color: #fff; border-color: rgba(197, 101, 69, 0.8); box-shadow: inset 0 1px 0 rgba(255,255,255,0.32), 0 2px 8px rgba(217, 119, 87, 0.24); }
   .btn.primary:hover { background: var(--terracotta-hover); }
   .btn.danger { color: var(--danger); border-color: rgba(184,59,59,0.28); }
   .btn.danger:hover { background: rgba(184,59,59,0.07); }
@@ -345,15 +235,17 @@
 
   input[type="text"], input[type="password"], select, textarea {
     border: 1px solid var(--hairline-strong); border-radius: var(--r-sm);
-    padding: 6.5px 10px; font-size: 12px;
-    background: rgba(255,255,255,0.78); color: var(--text);
+    padding: 6.5px 10px; font-size: 12px; background: rgba(255,255,255,0.78); color: var(--text);
     font-family: inherit; outline: none; transition: .15s;
   }
-  input:focus, select:focus, textarea:focus {
-    background: #fff; border-color: var(--terracotta);
-    box-shadow: 0 0 0 3px var(--terracotta-soft);
-  }
+  input:focus, select:focus, textarea:focus { background: #fff; border-color: var(--terracotta); box-shadow: 0 0 0 3px var(--terracotta-soft); }
   textarea { width: 100%; resize: vertical; }
+
+  .radio-card {
+    display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--hairline-strong); background: rgba(255,255,255,0.52); cursor: pointer; flex: 1; min-width: 240px;
+  }
+  .radio-card input { margin-top: 3px; }
 
   /* Subtle Status Dot */
   .ind { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
@@ -363,10 +255,15 @@
   .ind.danger i { background: var(--danger); }
   .ind.accent i { background: var(--terracotta); }
 
+  .pill { display: inline-block; font-size: 10.5px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--hairline-strong); background: rgba(255,255,255,0.65); color: var(--text-2); }
+  .pill.ok { color: var(--ok); border-color: rgba(46,125,82,0.28); }
+  .pill.warn { color: var(--warn); border-color: rgba(180,105,23,0.3); }
+  .pill.danger { color: var(--danger); border-color: rgba(184,59,59,0.3); }
+
   /* Glass Banner */
   .banner {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    padding: 11px 15px; border-radius: var(--r-md); margin-bottom: 14px;
+    padding: 11px 15px; border-radius: var(--r-md); margin-bottom: 12px;
     background: var(--glass-card-strong); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
     border: 1px solid var(--hairline); border-left: 3px solid var(--terracotta);
     box-shadow: inset 0 1px 0 var(--glass-border); font-size: 12px;
@@ -381,20 +278,15 @@
   tbody tr.selected td { background: var(--terracotta-soft); }
 
   /* Glass Stepper */
-  .steps {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px;
-  }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
   .step {
-    padding: 10px 13px; cursor: pointer; border-radius: 11px;
-    display: flex; align-items: center; gap: 10px;
-    background: rgba(255,255,255,0.45); border: 1px solid var(--hairline);
-    color: var(--text-2); transition: .15s;
+    padding: 10px 13px; cursor: pointer; border-radius: 11px; display: flex; align-items: center; gap: 10px;
+    background: rgba(255,255,255,0.45); border: 1px solid var(--hairline); color: var(--text-2); transition: .15s;
   }
   .step:hover { background: rgba(255,255,255,0.72); }
   .step.active {
     background: var(--glass-card-strong); color: var(--text);
-    border-color: rgba(217, 119, 87, 0.38);
-    box-shadow: inset 0 1px 0 #fff, 0 2px 10px rgba(217,119,87,0.08);
+    border-color: rgba(217, 119, 87, 0.38); box-shadow: inset 0 1px 0 #fff, 0 2px 10px rgba(217,119,87,0.08);
   }
   .step-n {
     width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--hairline-strong);
@@ -405,11 +297,7 @@
   .step-panel.active { display: block; }
 
   /* KPI & Bars */
-  .kpi {
-    background: rgba(255,255,255,0.62); border: 1px solid var(--hairline);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
-    border-radius: 11px; padding: 12px 14px;
-  }
+  .kpi { background: rgba(255,255,255,0.62); border: 1px solid var(--hairline); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9); border-radius: 11px; padding: 12px 14px; }
   .kpi-k { font-size: 11.5px; color: var(--text-3); }
   .kpi-v { font-size: 20px; font-weight: 650; margin-top: 3px; letter-spacing: -.3px; }
   .kpi-s { font-size: 11px; color: var(--text-2); margin-top: 2px; }
@@ -435,7 +323,7 @@
 
 <div class="sim-bar">
   <div class="sim-group">
-    <span style="font-weight:600; color:#faf8f4;">Bond Observatory · 线稿 v4</span>
+    <span style="font-weight:600; color:#faf8f4;">Bond Observatory · 线稿 v3（定稿版）</span>
     <div class="sim-modes" title="一键切换两套皮肤">
       <button class="sim-btn theme-btn active" data-theme-btn="claude-paper" onclick="setTheme('claude-paper')">暖陶纸质 (Claude)</button>
       <button class="sim-btn theme-btn" data-theme-btn="codex-crisp" onclick="setTheme('codex-crisp')">纯净亮白 (Codex)</button>
@@ -443,8 +331,8 @@
     <button id="tier-toggle" class="tier-toggle" onclick="toggleTiers(this)">参考等级标注：开 (L1/L2/L3)</button>
   </div>
   <div class="sim-modes">
-    <button class="sim-btn mode-btn active" onclick="setMode('local-user', this)">本地版 · 普通用户</button>
-    <button class="sim-btn mode-btn" onclick="setMode('local-admin', this)">本地版 · 管理员已解锁</button>
+    <button class="sim-btn mode-btn active" onclick="setMode('local-user', this)">桌面端 · 普通用户</button>
+    <button class="sim-btn mode-btn" onclick="setMode('local-admin', this)">桌面端 · 管理员已解锁</button>
     <button class="sim-btn mode-btn" onclick="setMode('cloud', this)">云端公开版</button>
   </div>
 </div>
@@ -458,15 +346,15 @@
           <div class="brand-orb"></div>
           <span class="brand-name serif">Bond Observatory</span>
         </div>
-        <span class="brand-tag">Local</span>
+        <span class="brand-tag">Desktop</span>
       </div>
 
       <div class="nav-group">
-        <div class="nav-section">工作台 <span class="tier l1">L1 强约束</span></div>
+        <div class="nav-section">工作台 <span class="tier l1">L1 极简4项</span></div>
         <button class="nav-item active" data-page="dashboard" onclick="openPage('dashboard')"><span class="nav-label">分析看板</span></button>
         <button class="nav-item" data-page="import" onclick="openPage('import')">
           <span class="nav-label">数据导入</span>
-          <span class="ind warn" title="存在未完成续传任务"><i></i></span>
+          <span class="ind warn" title="存在单活未完成续传任务"><i></i></span>
         </button>
         <button class="nav-item" data-page="browser" onclick="openPage('browser')"><span class="nav-label">数据集浏览器</span></button>
         <button class="nav-item" data-page="settings" onclick="openPage('settings')"><span class="nav-label">设置</span></button>
@@ -488,17 +376,17 @@
       </div>
       <div class="status-line"><span>DM 会话</span><span class="ind ok"><i></i>已连接</span></div>
       <div class="status-line"><span>Wind 插件</span><span class="ind ok"><i></i>自动可用</span></div>
+      <div class="status-line"><span>公共日历</span><span class="mono">至 2027-12</span></div>
       <div class="status-line"><span>本地库</span><span class="mono">1,141 券 <span class="tier l3">L3</span></span></div>
     </div>
   </aside>
 
   <!-- Main Canvas -->
   <main class="main">
-    <!-- Fidelity Legend -->
     <div class="tier-legend">
       <strong>验收参考等级图例：</strong>
-      <span><span class="tier l1">L1 强约束</span> 视觉 Token、液态玻璃材质、导航隔离、核心流程必须严格一致</span>
-      <span><span class="tier l2">L2 参考布局</span> 信息维度必须齐全，列宽/排布/密度可按实测微调</span>
+      <span><span class="tier l1">L1 强约束</span> 双皮肤全站一致（含原生SVG）、导航隔离、权限解耦、核心流程必须严格一致</span>
+      <span><span class="tier l2">L2 参考布局</span> 信息维度与操作能力必须齐全，列宽/排布/密度可微调</span>
       <span><span class="tier l3">L3 占位示意</span> 模拟数据与图表占位框，不作为验收依据</span>
     </div>
 
@@ -508,10 +396,10 @@
         <div class="brand-orb"></div>
         <span class="brand-name serif" style="font-size:15.5px;">Bond Observatory</span>
         <span class="brand-tag">云端公开只读版</span>
-        <span class="tier l1">L1 无左侧栏/无ChatGPT标识</span>
+        <span class="tier l1">L1 无左侧栏/物理裁剪</span>
       </div>
       <div class="row">
-        <span class="sub mono">Supabase 精选池 · 约 800 只代表性债券 <span class="tier l3">L3</span></span>
+        <span class="sub mono">Supabase 精选池 · 100 只示意样本（可扩至 500~800）<span class="tier l3">L3</span></span>
         <div class="seg">
           <button class="seg-btn theme-pill active" data-theme-pill="claude-paper" style="padding:3px 8px; font-size:11px;" onclick="setTheme('claude-paper')">暖陶纸质</button>
           <button class="seg-btn theme-pill" data-theme-pill="codex-crisp" style="padding:3px 8px; font-size:11px;" onclick="setTheme('codex-crisp')">Codex 亮白</button>
@@ -524,28 +412,34 @@
       <div class="page-head">
         <div>
           <h1 class="page-title serif">分析看板</h1>
-          <div class="page-desc" id="dash-desc">沿用现有看板图表与交互，统一应用暖陶液态玻璃风格并彻底移除 ChatGPT 标识</div>
+          <div class="page-desc" id="dash-desc">沿用现有原生 SVG 图表与交互，全站彻底统一双皮肤并移除 ChatGPT / DataAppShell 依赖</div>
         </div>
         <div class="seg">
-          <button class="seg-btn active" onclick="switchDash(this, '公共配置')">公共配置</button>
-          <button class="seg-btn" onclick="switchDash(this, '行情比较')">行情比较</button>
+          <button class="seg-btn active" onclick="switchDash(this, '公共配置（后端分页债券篮）')">公共配置</button>
+          <button class="seg-btn" onclick="switchDash(this, '行情比较（走势 / 量能 / 同日 / 逐笔）')">行情比较</button>
           <button class="seg-btn" onclick="switchDash(this, '筹码分布')">筹码分布</button>
         </div>
       </div>
 
       <div class="banner warn">
-        <span>口径提示（仅无 Wind 存量时显示）：<strong>24建集Y1</strong> 存量余额采用 DM 发行规模静态近似，提前行权或回售债券可能存在偏差。<span class="tier l1">L1 必备提示</span></span>
+        <span>
+          <strong>口径提示</strong>（仅缺失 Wind 覆盖时显示；<code>NO_TRADE</code> 无成交日不报警）：
+          <strong>24建集Y1</strong> 存量采用 DM 发行规模近似；<strong>23某债07</strong> 缺失银行间日量价（需 Wind 或模板补数）。
+          <span class="tier l1">L1 双口径提示</span>
+        </span>
         <button class="btn ghost" style="padding:2px 8px;">口径说明</button>
       </div>
 
       <div class="grid-2">
         <div class="wire-chart">
-          <strong id="dash-view-label" style="color:var(--text);">现有看板图表区域 · 公共配置 <span class="tier l3">L3 占位示意</span></strong>
-          <span class="sub">开发时直接复用现有 site/app/ 的真实 Recharts 图表与交互，仅套用 L1 暖陶玻璃视觉规范</span>
+          <strong id="dash-view-label" style="color:var(--text);">现有看板区域 · 公共配置（后端分页债券篮） <span class="tier l3">L3 占位示意</span></strong>
+          <span class="sub">直接复用现有 <code>Plots.jsx</code> / <code>ChipsPanel.jsx</code> 原生自绘 SVG 与 <code>Observatory.jsx</code>，CSS 变量全量适配双皮肤</span>
+          <span class="sub">冷启动内置极少量全周期样本（个位数发行人 × 3~5 只券），自动作为默认选中篮</span>
         </div>
         <div class="wire-chart">
-          <strong style="color:var(--text);">收益率走势 / 逐笔成交 / 筹码分布 <span class="tier l3">L3 占位示意</span></strong>
-          <span class="sub">本地版实时查询 SQLite；云端版直连 Supabase 只读精选池</span>
+          <strong style="color:var(--text);">收益率走势 / 量能 / 逐笔明细 / 筹码分布 <span class="tier l3">L3 占位示意</span></strong>
+          <span class="sub">桌面端：债券篮走 SQLite 分页（50 条/页），单券走势按需 <code>loadSelection</code></span>
+          <span class="sub">云端版：走 Supabase RPC（防 1,000 行截断）+ IndexedDB 版本缓存</span>
         </div>
       </div>
     </section>
@@ -555,31 +449,54 @@
       <div class="page-head">
         <div>
           <h1 class="page-title serif">数据导入</h1>
-          <div class="page-desc">圈定债券 → 设定周期 → 执行前体量与耗时预估 → 持久化执行与断点续传</div>
+          <div class="page-desc">圈定名单 → 设定周期与通道 → 执行前总览预估 → 单活任务持久化执行与断点续传</div>
         </div>
         <div class="row">
-          <button class="btn">更新中债基准曲线</button>
-          <button class="btn">Wind 缺口模板补数</button>
+          <button class="btn" onclick="alert('已从 Supabase 公共基础设施表增量同步最新交易日历（至 2027-12）与中债基准曲线')">从云端同步日历与曲线</button>
+          <button class="btn ghost" onclick="alert('已直连中债官网公开接口更新中债基准曲线（不依赖 Wind）')">从官网更新中债曲线</button>
+          <button class="btn" onclick="togglePanel('wind-template-drawer')">Wind 缺口模板补数</button>
         </div>
+      </div>
+
+      <!-- Wind Gap Template Drawer (L2) -->
+      <div id="wind-template-drawer" class="drawer-panel hidden">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Wind 缺口标准模板补数 <span class="tier l2">L2 补数抽屉</span></h3>
+            <div class="sub">仅补 Wind 缺口（银行间日量价 / 历史存量）；本地未收录债券校验阶段直接拦截</div>
+          </div>
+          <div class="row">
+            <button class="btn">下载标准模板 (.xlsx / .csv)</button>
+            <button class="btn primary">选择文件并执行校验</button>
+            <button class="btn ghost" onclick="togglePanel('wind-template-drawer')">收起</button>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th>目标表</th><th>文件行数</th><th>校验结果</th><th>拦截 / 提示说明</th></tr></thead>
+          <tbody>
+            <tr><td><code>wind_interbank_daily</code></td><td class="num">180 行</td><td><span class="ind ok"><i></i>通过 168 行</span></td><td class="sub">12 行重复已跳过；将自动补齐空白日</td></tr>
+            <tr><td><code>historical_outstanding</code></td><td class="num">25 行</td><td><span class="ind danger"><i></i>拦截 1 只券</span></td><td class="sub"><code>999999.IB</code> 本地未收录，请先通过 DM 导入基础要素</td></tr>
+          </tbody>
+        </table>
       </div>
 
       <!-- Persistent Resume Banner (L1) -->
       <div class="banner" id="resume-banner">
         <div>
-          <strong>检测到未完成的导入方案 <span class="tier l1">L1 断点续传入口</span></strong>
-          <span class="sub"> · 方案 #20261206-01（50 只 · 已完成 <span class="mono">32/50</span>，网络中断暂停）<span class="tier l3">L3</span></span>
+          <strong>单活任务锁 · 检测到未完成的导入方案 <span class="tier l1">L1 断点续传与单活锁</span></strong>
+          <span class="sub"> · <code>import_plans#20261211-01</code>（50 只 · 已完成 <span class="mono">32/50</span>，DM 触发风控暂停；须继续完或放弃后方可新建方案）<span class="tier l3">L3</span></span>
         </div>
         <div class="row">
-          <button class="btn primary" onclick="setStep(4)">继续断点续传 (剩 18 只)</button>
+          <button class="btn primary" onclick="setStep(4)">过验证并继续续传 (剩 18 只)</button>
           <button class="btn ghost" onclick="document.getElementById('resume-banner').classList.add('hidden')">放弃方案</button>
         </div>
       </div>
 
       <div class="steps">
-        <div class="step active" onclick="setStep(1)"><span class="step-n">1</span><div><div style="font-weight:600;font-size:12.5px;">圈定债券名单</div><div class="sub" style="font-size:11px;">检索/粘贴并筛选</div></div></div>
-        <div class="step" onclick="setStep(2)"><span class="step-n">2</span><div><div style="font-weight:600;font-size:12.5px;">设定提取周期</div><div class="sub" style="font-size:11px;">区间与通道选项</div></div></div>
+        <div class="step active" onclick="setStep(1)"><span class="step-n">1</span><div><div style="font-weight:600;font-size:12.5px;">圈定债券名单</div><div class="sub" style="font-size:11px;">检索/粘贴并去重确认</div></div></div>
+        <div class="step" onclick="setStep(2)"><span class="step-n">2</span><div><div style="font-weight:600;font-size:12.5px;">设定周期与通道</div><div class="sub" style="font-size:11px;">互斥通道与补Wind开关</div></div></div>
         <div class="step" onclick="setStep(3)"><span class="step-n">3</span><div><div style="font-weight:600;font-size:12.5px;">执行前汇总预估</div><div class="sub" style="font-size:11px;">体量/耗时/缺口 <span class="tier l1">L1</span></div></div></div>
-        <div class="step" onclick="setStep(4)"><span class="step-n">4</span><div><div style="font-weight:600;font-size:12.5px;">持久化执行</div><div class="sub" style="font-size:11px;">断点续传与日志</div></div></div>
+        <div class="step" onclick="setStep(4)"><span class="step-n">4</span><div><div style="font-weight:600;font-size:12.5px;">持久化执行</div><div class="sub" style="font-size:11px;">断点续传与风控暂停</div></div></div>
       </div>
 
       <!-- Step 1 -->
@@ -603,12 +520,20 @@
           <div id="src-paste" class="hidden" style="margin-bottom:12px;">
             <textarea rows="3">24建集Y1
 232680045.IB
-232480007.IB</textarea>
+23某债07
+21万科（重名示例）</textarea>
             <div class="row" style="margin-top:6px;"><button class="btn">DM 识别去重并载入清单</button></div>
+            <div class="banner warn" style="margin-top:10px; margin-bottom:0;">
+              <span><strong>重名 / 未识别人工确认 <span class="tier l2">L2</span>：</strong>「21万科」匹配到 2 只券，请点选确认：</span>
+              <div class="row">
+                <button class="btn" style="padding:3px 9px;">149358.SZ · 21万科01</button>
+                <button class="btn" style="padding:3px 9px;">149359.SZ · 21万科02</button>
+              </div>
+            </div>
           </div>
           <div class="row" style="padding:10px 0; border-top:1px solid var(--hairline); margin-bottom:6px;">
             <select><option>排序：成交量倒序</option><option>排序：成交天数倒序</option><option>排序：剩余期限升序</option></select>
-            <input type="text" value="节点日期：2026-12-06" style="width:155px;" />
+            <input type="text" value="节点日期：2026-12-11" style="width:155px;" />
             <select><option>剩余期限：全部</option><option>1年以内</option><option>1-3年</option><option>3-5年</option><option>5年以上</option></select>
             <select><option>仅存续</option><option>含已到期</option></select>
             <span class="tier l2">L2 筛选条排布</span>
@@ -618,8 +543,8 @@
             <thead><tr><th><input type="checkbox" checked /></th><th>代码</th><th>简称</th><th>期限结构</th><th>起息日</th><th>行权/到期日</th><th>规模(亿)</th><th>本地状态</th></tr></thead>
             <tbody>
               <tr><td><input type="checkbox" checked /></td><td class="mono">240531.SH</td><td>24建集Y1</td><td>3+N（永续）</td><td class="mono">2024-01-25</td><td class="mono">2027-01-25</td><td class="num">20.00</td><td><span class="ind accent"><i></i>本地未收录</span></td></tr>
-              <tr><td><input type="checkbox" checked /></td><td class="mono">232680045.IB</td><td>23建发MTN005</td><td>5Y</td><td class="mono">2023-10-30</td><td class="mono">2028-10-30</td><td class="num">15.00</td><td><span class="ind ok"><i></i>已有至 2026-11-26</span></td></tr>
-              <tr><td><input type="checkbox" checked /></td><td class="mono">232480007.IB</td><td>23某债07</td><td>10+5</td><td class="mono">2024-02-05</td><td class="mono">2034-02-05</td><td class="num">10.00</td><td><span class="ind warn"><i></i>已有至 2025-12-31</span></td></tr>
+              <tr><td><input type="checkbox" checked /></td><td class="mono">232680045.IB</td><td>23建发MTN005</td><td>5Y</td><td class="mono">2023-10-30</td><td class="mono">2028-10-30</td><td class="num">15.00</td><td><span class="ind ok"><i></i>DM+Wind 已有至 2026-11-26</span></td></tr>
+              <tr><td><input type="checkbox" checked /></td><td class="mono">232480007.IB</td><td>23某债07</td><td>10+5</td><td class="mono">2024-02-05</td><td class="mono">2034-02-05</td><td class="num">10.00</td><td><span class="ind warn"><i></i>已有 DM · 缺 Wind 银行间</span></td></tr>
             </tbody>
           </table>
         </div>
@@ -629,7 +554,7 @@
       <div id="step-2" class="step-panel">
         <div class="card">
           <div class="card-head">
-            <div><h3 class="card-title">设定提取周期与通道选项 <span class="tier l2">L2 参考布局</span></h3><div class="sub">系统将按此周期与本地 SQLite 比对缺口，绝不重复拉取已有日期</div></div>
+            <div><h3 class="card-title">设定提取周期与通道选项 <span class="tier l1">L1 互斥单选 + 补Wind开关</span></h3><div class="sub">底层自动按通道比对缺口；已查 <code>OK</code> 与 <code>NO_TRADE</code>（无成交日）均自动跳过，绝不重复拉取</div></div>
             <div class="row">
               <button class="btn" onclick="setStep(1)">返回选券</button>
               <button class="btn primary" onclick="setStep(3)">生成执行前汇总预估</button>
@@ -641,13 +566,30 @@
               <button class="seg-btn active">近 3 年</button>
               <button class="seg-btn">存续全周期</button>
             </div>
-            <input type="text" class="mono" value="2023-12-06" style="width:108px;" />
+            <input type="text" class="mono" value="2023-12-11" style="width:108px;" />
             <span class="sub">至</span>
-            <input type="text" class="mono" value="2026-12-06" style="width:108px;" />
+            <input type="text" class="mono" value="2026-12-11" style="width:108px;" />
           </div>
-          <div style="border-top:1px solid var(--hairline); padding-top:12px; display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--text-2);">
-            <label><input type="checkbox" checked /> 启用本机 Wind 自动补齐银行间量价与精确存量</label>
-            <label><input type="checkbox" /> 仅拉取 DM（加速模式，存量以 DM 发行规模近似）</label>
+          <div class="row" style="border-top:1px solid var(--hairline); padding-top:12px; margin-bottom:12px; align-items:stretch;">
+            <label class="radio-card">
+              <input type="radio" name="channel_mode" checked />
+              <div>
+                <div style="font-weight:600; font-size:12.5px;">完整模式：DM + Wind（推荐）</div>
+                <div class="sub">DM 拉静态/估值/逐笔/交易所量价，本机 Wind 自动补齐银行间日量价与精确存量</div>
+              </div>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="channel_mode" />
+              <div>
+                <div style="font-weight:600; font-size:12.5px;">极速降级模式：仅 DM</div>
+                <div class="sub">跳过 Wind 插件，历史存量以 DM 发行规模近似（<code>is_approx=1</code>），事后可随时回补</div>
+              </div>
+            </label>
+          </div>
+          <div style="padding:10px 12px; border-radius:9px; background:var(--terracotta-soft); font-size:12px;">
+            <label style="cursor:pointer;">
+              <input type="checkbox" checked /> <strong>同时补齐所选区间内已有日期的 Wind 缺口</strong>（仅补 Wind 未查日或仍为 DM 近似存量的日期，已有 <code>OK</code> / <code>NO_TRADE</code> 自动跳过）
+            </label>
           </div>
         </div>
       </div>
@@ -656,24 +598,24 @@
       <div id="step-3" class="step-panel">
         <div class="card">
           <div class="card-head">
-            <div><h3 class="card-title">执行前总览与耗时预估 <span class="tier l1">L1 强约束</span></h3><div class="sub">确认本次实际增量规模与耗时；开始前自动持久化保存方案以支持断点续传</div></div>
+            <div><h3 class="card-title">执行前总览与耗时预估 <span class="tier l1">L1 强约束</span></h3><div class="sub">确认本次实际增量规模与耗时；开始前写入 <code>import_plans</code> 持久化方案（单活锁）</div></div>
             <div class="row">
               <button class="btn" onclick="setStep(2)">调整周期</button>
               <button class="btn primary" onclick="setStep(4)">保存方案并开始提取</button>
             </div>
           </div>
           <div class="grid-4" style="margin-bottom:14px;">
-            <div class="kpi"><div class="kpi-k">待拉取券数</div><div class="kpi-v num">3 <span class="sub">/ 3 只</span></div><div class="kpi-s">全新 1 · 补缺 2 · 跳过 0</div></div>
+            <div class="kpi"><div class="kpi-k">待拉取券数</div><div class="kpi-v num">3 <span class="sub">/ 3 只</span></div><div class="kpi-s">全新 1 · 增量 1 · 仅补Wind 1</div></div>
             <div class="kpi"><div class="kpi-k">预计增量数据</div><div class="kpi-v num">~4,820 行</div><div class="kpi-s">约增 1.2 MB <span class="tier l3">L3</span></div></div>
             <div class="kpi"><div class="kpi-k">预计总耗时</div><div class="kpi-v num" style="color:var(--terracotta);">~2 分 40 秒</div><div class="kpi-s">DM ~45s + Wind ~115s</div></div>
             <div class="kpi"><div class="kpi-k">体量风险评估</div><div class="kpi-v" style="font-size:15px; color:var(--ok);">轻量安全</div><div class="kpi-s">&gt;500只或&gt;30分钟预警</div></div>
           </div>
           <table>
-            <thead><tr><th>代码</th><th>简称</th><th>动作</th><th>实际待补日期段</th><th>待补交易日</th><th>采集通道</th><th>单券预估</th><th>操作</th></tr></thead>
+            <thead><tr><th>代码</th><th>简称</th><th>动作类型</th><th>实际待补日期段</th><th>待补交易日</th><th>采集通道</th><th>单券预估</th><th>操作</th></tr></thead>
             <tbody>
-              <tr><td class="mono">240531.SH</td><td>24建集Y1</td><td><span class="ind accent"><i></i>全新全量</span></td><td class="mono">2024-01-30 ~ 2026-12-06</td><td class="num">692 天</td><td>DM（交易所）</td><td class="num">~28 秒</td><td><button class="btn ghost" style="padding:2px 6px;">移出</button></td></tr>
-              <tr><td class="mono">232680045.IB</td><td>23建发MTN005</td><td><span class="ind ok"><i></i>增量补缺</span></td><td class="mono">2026-11-27 ~ 2026-12-06</td><td class="num">7 天</td><td>DM + Wind</td><td class="num">~14 秒</td><td><button class="btn ghost" style="padding:2px 6px;">移出</button></td></tr>
-              <tr><td class="mono">232480007.IB</td><td>23某债07</td><td><span class="ind warn"><i></i>增量补缺</span></td><td class="mono">2026-01-01 ~ 2026-12-06</td><td class="num">228 天</td><td>DM + Wind</td><td class="num">~118 秒</td><td><button class="btn ghost" style="padding:2px 6px;">移出</button></td></tr>
+              <tr><td class="mono">240531.SH</td><td>24建集Y1</td><td><span class="ind accent"><i></i>全新全量</span></td><td class="mono">2024-01-30 ~ 2026-12-11</td><td class="num">695 天</td><td>DM（交易所）</td><td class="num">~28 秒</td><td><button class="btn ghost" style="padding:2px 6px;">移出</button></td></tr>
+              <tr><td class="mono">232680045.IB</td><td>23建发MTN005</td><td><span class="ind ok"><i></i>DM+Wind增量</span></td><td class="mono">2026-11-27 ~ 2026-12-11</td><td class="num">10 天</td><td>DM + Wind</td><td class="num">~14 秒</td><td><button class="btn ghost" style="padding:2px 6px;">移出</button></td></tr>
+              <tr><td class="mono">232480007.IB</td><td>23某债07</td><td><span class="ind warn"><i></i>仅补 Wind 缺口</span></td><td class="mono">2026-01-01 ~ 2026-12-11</td><td class="num">231 天</td><td>Wind（跳过DM）</td><td class="num">~118 秒</td><td><button class="btn ghost" style="padding:2px 6px;">移出</button></td></tr>
             </tbody>
           </table>
         </div>
@@ -683,7 +625,7 @@
       <div id="step-4" class="step-panel">
         <div class="card">
           <div class="card-head">
-            <div><h3 class="card-title">正在执行方案 #20261206-02 <span class="tier l2">L2 参考布局</span></h3><div class="sub">每完成 1 只券立即入库并推进断点，中断或重启后可继续续传</div></div>
+            <div><h3 class="card-title">正在执行方案 <code>import_plans#20261211-02</code> <span class="tier l2">L2 参考布局</span></h3><div class="sub">每完成 1 只券立即入库并推进断点；遇 DM 风控自动暂停并弹独立浏览器供人工过验证</div></div>
             <div class="row"><button class="btn">暂停并保留断点</button><button class="btn">仅重试失败项 (0)</button></div>
           </div>
           <div class="row" style="justify-content:space-between; margin-bottom:6px; font-size:12px;">
@@ -692,10 +634,10 @@
           </div>
           <div class="bar-track" style="height:8px; margin-bottom:14px;"><div class="bar-fill" style="width:66%;"></div></div>
           <div class="log-box">
-            [22:34:02] 方案已持久化 (import_jobs#20261206-02)<br/>
-            [22:34:29] ✓ 240531.SH · DM 逐笔 1,284 条 + 中债估值 692 天 → 已入库<br/>
-            [22:34:44] ✓ 232680045.IB · 补齐 7 个交易日（DM + Wind）→ 已入库<br/>
-            [22:35:14] ⋯ 232480007.IB · Wind 银行间日量价与存量拉取中（batch 5/12）...
+            [14:34:02] 方案已持久化 (import_plans#20261211-02 · 单活锁已占用)<br/>
+            [14:34:29] ✓ 240531.SH · DM 逐笔 1,284 条 + 中债估值 695 天 → 已入库<br/>
+            [14:34:44] ✓ 232680045.IB · 补齐 10 个交易日（DM + Wind；其中 2 日标记 NO_TRADE）→ 已入库<br/>
+            [14:35:14] ⋯ 232480007.IB · 仅补 Wind 缺口（跳过 DM，覆盖 DM 近似存量 batch 5/12）...
           </div>
         </div>
       </div>
@@ -706,54 +648,113 @@
       <div class="page-head">
         <div>
           <h1 class="page-title serif">数据集浏览器 <span class="tier l1">L1 零云端/管理员标签</span></h1>
-          <div class="page-desc">检视、筛选、导出与清理本地 SQLite 原始数据（纯普通用户视角）</div>
+          <div class="page-desc">检视、导出、清理本地 9 张规范化业务表，以及导入/导出本地数据包（.xlsx / .sqlite）</div>
         </div>
         <div class="row">
-          <button class="btn">导出所选 CSV / Excel</button>
+          <button class="btn" onclick="togglePanel('pkg-transfer-drawer')">导入 / 导出数据包 (.xlsx / .sqlite)</button>
+          <select style="width:142px;" aria-label="删除模式">
+            <option>删除模式：整只券</option>
+            <option>删除模式：仅指定日期段</option>
+          </select>
           <button class="btn danger">删除所选</button>
         </div>
       </div>
-      <div class="card">
-        <div class="row" style="margin-bottom:12px;">
-          <input type="text" placeholder="搜索代码 / 简称 / 发行人" style="width:240px;" />
-          <select><option>市场：全部</option><option>IB</option><option>SH</option><option>SZ</option></select>
-          <select><option>数据口径：全部</option><option>Wind 精确</option><option>DM 发行规模近似</option><option>缺银行间量价</option></select>
-          <button class="btn">筛选</button>
-          <span class="sub mono" style="margin-left:auto;">共 1,141 只 <span class="tier l3">L3</span></span>
+
+      <!-- Local Data Package Drawer (L2) -->
+      <div id="pkg-transfer-drawer" class="drawer-panel hidden">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">本地数据包流转（.xlsx / .sqlite 双模板）<span class="tier l2">L2 校验与冲突清单</span></h3>
+            <div class="sub">新券须通过最低完整校验（DM 必全、Wind 可缺）；已有券仅补差量，同键数值不同则列出冲突不覆盖</div>
+          </div>
+          <div class="row">
+            <button class="btn">导出所选为 .sqlite</button>
+            <button class="btn">导出所选为 .xlsx</button>
+            <button class="btn primary">导入 .xlsx / .sqlite 校验</button>
+            <button class="btn ghost" onclick="togglePanel('pkg-transfer-drawer')">收起</button>
+          </div>
+        </div>
+        <div class="banner warn" style="margin-bottom:10px;">
+          <span><strong>校验预览结果：</strong>新券通过 2 只（拦截 0 只）· 已有券可追加差量 420 行 · <strong>发现 68 处同键数值冲突（仅展示前 50 条，冲突项不覆盖）</strong><span class="tier l3">L3</span></span>
         </div>
         <table>
-          <thead><tr><th><input type="checkbox" /></th><th>代码</th><th>简称</th><th>发行人</th><th>本地区间</th><th>估值/逐笔</th><th>量价来源</th><th>存量口径</th></tr></thead>
+          <thead><tr><th>债券代码</th><th>业务表</th><th>日期 / 字段</th><th>本地数据库值</th><th>导入包值</th><th>处理策略</th></tr></thead>
           <tbody>
-            <tr class="selected"><td><input type="checkbox" checked /></td><td class="mono"><b>232680045.IB</b></td><td>23建发MTN005</td><td>厦门建发集团</td><td class="mono">2023-10 ~ 2026-11</td><td><span class="ind ok"><i></i>DM 完整</span></td><td>Wind 银行间</td><td><span class="ind ok"><i></i>Wind 精确</span></td></tr>
-            <tr><td><input type="checkbox" /></td><td class="mono">240531.SH</td><td>24建集Y1</td><td>厦门建发集团</td><td class="mono">2024-01 ~ 2026-11</td><td><span class="ind ok"><i></i>DM 完整</span></td><td>DM 交易所聚合</td><td><span class="ind warn"><i></i>DM 近似</span></td></tr>
+            <tr><td class="mono">232680045.IB</td><td><code>dm_valuations</code></td><td class="mono">2026-11-02 · 估值净价</td><td class="num">99.7143</td><td class="num" style="color:var(--danger);">99.7210</td><td><span class="pill danger">冲突跳过</span></td></tr>
+            <tr><td class="mono">232680045.IB</td><td><code>wind_interbank_daily</code></td><td class="mono">2026-10-30 · 日成交面额</td><td class="num">332,000</td><td class="num" style="color:var(--danger);">335,000</td><td><span class="pill danger">冲突跳过</span></td></tr>
           </tbody>
         </table>
       </div>
+
       <div class="card">
-        <div class="card-head">
-          <h3 class="card-title">原始明细 · <span class="mono">232680045.IB</span> <span class="tier l2">L2 参考布局</span></h3>
-          <div class="seg">
-            <button class="seg-btn active">每日估值</button>
-            <button class="seg-btn">逐笔成交</button>
-            <button class="seg-btn">每日量价</button>
-            <button class="seg-btn">历史存量</button>
-            <button class="seg-btn">基本要素</button>
-          </div>
+        <div class="row" style="margin-bottom:12px;">
+          <input type="text" placeholder="搜索代码 / 简称 / 发行人" style="width:230px;" />
+          <select><option>市场：全部</option><option>IB</option><option>SH</option><option>SZ</option></select>
+          <select><option>数据口径：全部</option><option>Wind 精确</option><option>DM 发行规模近似</option><option>缺银行间量价</option></select>
+          <button class="btn">筛选</button>
+          <span class="sub mono" style="margin-left:auto;">共 1,141 只 · 后端分页 50 条/页 <span class="tier l3">L3</span></span>
         </div>
         <table>
-          <thead><tr><th>日期</th><th>估值净价</th><th>到期收益率(%)</th><th>行权收益率(%)</th><th>日成交面额(万)</th><th>历史存量(万)</th><th>来源标记</th></tr></thead>
+          <thead><tr><th><input type="checkbox" /></th><th>代码</th><th>简称</th><th>发行人</th><th>本地区间</th><th>估值/逐笔</th><th>量价分表</th><th>存量口径</th></tr></thead>
           <tbody>
-            <tr><td class="mono">2026-11-02</td><td class="num">99.7143</td><td class="num">1.9663</td><td class="num">1.8006</td><td class="num">476,000</td><td class="num">500,000</td><td class="sub">DM 估值 · Wind 量价/存量</td></tr>
-            <tr><td class="mono">2026-10-30</td><td class="num">99.7012</td><td class="num">1.9751</td><td class="num">1.7940</td><td class="num">332,000</td><td class="num">500,000</td><td class="sub">DM 估值 · Wind 量价/存量</td></tr>
+            <tr class="selected"><td><input type="checkbox" checked /></td><td class="mono"><b>232680045.IB</b></td><td>23建发MTN005</td><td>厦门建发集团</td><td class="mono">2023-10 ~ 2026-11</td><td><span class="ind ok"><i></i>DM 完整</span></td><td><code>wind_interbank_daily</code></td><td><span class="ind ok"><i></i>Wind 精确</span></td></tr>
+            <tr><td><input type="checkbox" /></td><td class="mono">240531.SH</td><td>24建集Y1</td><td>厦门建发集团</td><td class="mono">2024-01 ~ 2026-11</td><td><span class="ind ok"><i></i>DM 完整</span></td><td><code>dm_exchange_daily</code></td><td><span class="ind warn"><i></i>DM 近似</span></td></tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">9 表分离原始明细 · <span class="mono">232680045.IB</span> <span class="tier l2">L2 参考布局</span></h3>
+          </div>
+          <div class="row">
+            <input type="text" class="mono" value="2026-10-01" style="width:98px;" />
+            <span class="sub">至</span>
+            <input type="text" class="mono" value="2026-11-26" style="width:98px;" />
+            <button class="btn">按日期过滤</button>
+          </div>
+        </div>
+        <div class="seg" style="margin-bottom:12px;">
+          <button class="seg-btn active" onclick="switchDetailTab(this, 'val')">每日估值</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'trades')">逐笔成交</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'wind_ib')">Wind 银行间日量价</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'dm_ex')">DM 交易所日量价</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'out')">历史存量</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'meta')">基本要素</button>
+          <span class="sub" style="padding:0 6px;align-self:center;">| 公共参考表：</span>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'other')">交易日历</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'other')">曲线登记</button>
+          <button class="seg-btn" onclick="switchDetailTab(this, 'other')">基准曲线</button>
+        </div>
+        <div id="detail-val">
+          <table>
+            <thead><tr><th>日期</th><th>估值净价</th><th>到期收益率(%)</th><th>行权收益率(%)</th><th>待偿期(年)</th><th>来源标记</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">2026-11-02</td><td class="num">99.7143</td><td class="num">1.9663</td><td class="num">1.8006</td><td class="num">1.99</td><td class="sub">DM 中债估值</td></tr>
+              <tr><td class="mono">2026-10-30</td><td class="num">99.7012</td><td class="num">1.9751</td><td class="num">1.7940</td><td class="num">2.00</td><td class="sub">DM 中债估值</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="detail-wind_ib" class="hidden">
+          <table>
+            <thead><tr><th>日期</th><th>日成交均价</th><th>成交面额(万)</th><th>成交金额(万)</th><th>采集状态 (<code>fetch_status</code>)</th><th>来源</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">2026-11-02</td><td class="num">99.7200</td><td class="num">476,000</td><td class="num">474,667</td><td><span class="pill ok">OK</span></td><td class="sub">Wind Excel</td></tr>
+              <tr><td class="mono">2026-11-01</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td><span class="pill">NO_TRADE（已查无成交）</span></td><td class="sub">Wind Excel</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="detail-other" class="hidden">
+          <div class="sub" style="padding:14px 4px;">该 Tab 展示对应独立规范化业务表原始记录（按日期区间分页加载，支持单表导出 CSV）。</div>
+        </div>
       </div>
     </section>
 
     <!-- PAGE 4: 设置 -->
     <section id="page-settings" class="page">
       <div class="page-head">
-        <div><h1 class="page-title serif">设置</h1><div class="page-desc">本机数据源账号、Wind 自动探测与本地数据库信息</div></div>
+        <div><h1 class="page-title serif">设置</h1><div class="page-desc">本机 DM 账号、Wind 自动探测、公共基础设施同步与管理员解锁（免 .env）</div></div>
       </div>
       <div class="grid-2">
         <div class="card">
@@ -761,21 +762,21 @@
           <div style="display:grid; gap:8px;">
             <input type="text" value="your_dm_account" />
             <input type="password" value="••••••••" />
-            <div class="row"><button class="btn primary">保存并测试连接</button><span class="sub">零 Playwright，遇风控弹浏览器</span></div>
+            <div class="row"><button class="btn primary">保存并测试连接</button><button class="btn ghost">清除登录态</button><span class="sub">本机加密存储（0600/DPAPI）；默认后台无头原生 CDP 无感登录，仅遇风控弹窗验证</span></div>
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h3 class="card-title">Wind 插件与本地存储</h3><span class="ind ok"><i></i>已就绪</span></div>
+          <div class="card-head"><h3 class="card-title">Wind 驱动与本地存储</h3><span class="ind ok"><i></i>已就绪</span></div>
           <div style="display:grid; gap:8px; font-size:12px; color:var(--text-2);">
-            <div>当前驱动：<strong>Windows COM / macOS AppleScript</strong></div>
-            <label><input type="checkbox" /> 临时跳过 Wind（加速纯 DM 拉取并启用降级口径）</label>
-            <div>数据库：<span class="mono">data/store/observatory_v2.sqlite</span>（190 MB）</div>
+            <div>当前驱动：<strong>Windows COM / macOS AppleScript</strong>（Tauri Sidecar 模式）</div>
+            <div>公共基础设施：交易日历已同步至 <strong class="mono">2027-12-31</strong> · 中债曲线 11 条 <button class="btn ghost" style="padding:1px 6px;">从云端同步日历与曲线</button> <button class="btn ghost" style="padding:1px 6px;">从官网更新中债曲线（免 Wind）</button></div>
+            <div>数据库：<span class="mono">AppData/BondObservatory/observatory_v2.sqlite</span>（Schema v2 · 正常）</div>
           </div>
         </div>
       </div>
       <div class="card">
         <div class="card-head">
-          <div><h3 class="card-title">管理员解锁 <span class="tier l1">L1 7天+每日复验</span></h3><div class="sub">普通用户无需填写；口令由 Supabase 私有表校验，修改即失效</div></div>
+          <div><h3 class="card-title">管理员解锁 <span class="tier l1">L1 免 .env + 防爆破 + 7天复验</span></h3><div class="sub">普通用户无需填写；内置只读公钥，口令直连 Supabase Edge Function 哈希校验（限流保护，改密即失效）</div></div>
         </div>
         <div class="row">
           <input type="password" value="••••••••••" style="width:240px;" />
@@ -789,42 +790,65 @@
       <div class="page-head">
         <div>
           <h1 class="page-title serif">云端发布控制台 <span class="tier l1">L1 独立管理员模块</span></h1>
-          <div class="page-desc">7 天会话凭证（剩余 6 天 · 今日启动已与 Supabase 私有表复验一致）</div>
+          <div class="page-desc">7 天会话凭证（剩余 6 天 · 启动已复验 · 本地 FastAPI 锁定 Origin 与随机 Token 防 CSRF）</div>
         </div>
         <div class="row">
-          <button class="btn">按均衡规则初始化 (~800只)</button>
-          <button class="btn primary">预览 Diff 并增量同步</button>
+          <button class="btn">按均衡规则初始化 (~100 只示意)</button>
+          <button class="btn primary" onclick="togglePanel('cloud-diff-drawer')">预览 Diff 并增量同步</button>
           <button class="btn ghost" onclick="lockAdmin()">退出管理员</button>
         </div>
       </div>
 
       <div class="grid-4" style="margin-bottom:14px;">
-        <div class="kpi"><div class="kpi-k">云端精选券数</div><div class="kpi-v num">800 <span class="sub">只</span></div><div class="kpi-s">范围 500~1,000 <span class="tier l3">L3</span></div></div>
-        <div class="kpi"><div class="kpi-k">覆盖发行人</div><div class="kpi-v num">128 <span class="sub">家</span></div><div class="kpi-s">多券主体已均衡抽减</div></div>
-        <div class="kpi"><div class="kpi-k">Supabase 占用</div><div class="kpi-v num">245 <span class="sub">/ 500 MB</span></div><div class="bar-track" style="margin-top:6px;"><div class="bar-fill" style="width:49%;"></div></div></div>
-        <div class="kpi"><div class="kpi-k">待同步差异</div><div class="kpi-v num">+42 / -15</div><div class="kpi-s">含日历与 11 条中债曲线</div></div>
+        <div class="kpi"><div class="kpi-k">云端精选券数</div><div class="kpi-v num">100 <span class="sub">只</span></div><div class="kpi-s">初期示意 · 可扩至 500~800 <span class="tier l3">L3</span></div></div>
+        <div class="kpi"><div class="kpi-k">覆盖发行人</div><div class="kpi-v num">26 <span class="sub">家</span></div><div class="kpi-s">多券主体已均衡抽减</div></div>
+        <div class="kpi"><div class="kpi-k">Supabase 占用预估</div><div class="kpi-v num">38 <span class="sub">/ 500 MB</span></div><div class="bar-track" style="margin-top:6px;"><div class="bar-fill" style="width:8%;"></div></div></div>
+        <div class="kpi"><div class="kpi-k">待同步数据差异</div><div class="kpi-v num">+12 / -3</div><div class="kpi-s">含 2027 日历与中债曲线</div></div>
+      </div>
+
+      <!-- Cloud Diff Preview Drawer (L1) -->
+      <div id="cloud-diff-drawer" class="drawer-panel hidden">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">云端同步 Diff 预览 <span class="tier l1">L1 两级预检与差异确认</span></h3>
+            <div class="sub">本地删券导致的本地/云端不一致不视为报错，仅作为正常“数据差异”展示并由管理员勾选确认</div>
+          </div>
+          <div class="row">
+            <button class="btn primary" onclick="alert('已通过 Edge Function 增量同步至 Supabase，sync_version 已递增')">确认执行增量同步</button>
+            <button class="btn ghost" onclick="togglePanel('cloud-diff-drawer')">收起</button>
+          </div>
+        </div>
+        <table>
+          <thead><tr><th><input type="checkbox" checked /></th><th>变更类别</th><th>对象 / 说明</th><th>影响明细</th></tr></thead>
+          <tbody>
+            <tr><td><input type="checkbox" checked /></td><td><span class="pill ok">新增上传</span></td><td>12 只新入选债券（全 9 表相关数据）</td><td class="mono">预计新增 ~4.6 MB</td></tr>
+            <tr><td><input type="checkbox" checked /></td><td><span class="pill">增量补推</span></td><td>28 只已有券最新交易日（2026-11-27 ~ 2026-12-11）</td><td class="mono">预计新增 ~0.8 MB</td></tr>
+            <tr><td><input type="checkbox" checked /></td><td><span class="pill warn">本地/云端差异</span></td><td>3 只云端在架券本地已删除（正常数据差异，勾选则同步清理云端）</td><td class="mono">释放 ~1.1 MB</td></tr>
+            <tr><td><input type="checkbox" checked /></td><td><span class="pill ok">公共基础设施</span></td><td>更新 2027 年交易日历 + 11 条中债基准曲线</td><td class="mono">~120 KB</td></tr>
+          </tbody>
+        </table>
       </div>
 
       <div class="grid-2">
         <div class="card">
           <div class="card-head"><h3 class="card-title">云端样本透视 · 剩余期限分布 <span class="tier l1">L1 必备透视</span></h3><span class="sub">评估期限均匀度</span></div>
-          <div class="bar-row"><span>1 年以内</span><div class="bar-track"><div class="bar-fill" style="width:52%;"></div></div><span class="mono" style="text-align:right;">182 (23%)</span></div>
-          <div class="bar-row"><span>1 – 3 年</span><div class="bar-track"><div class="bar-fill" style="width:76%;"></div></div><span class="mono" style="text-align:right;">268 (34%)</span></div>
-          <div class="bar-row"><span>3 – 5 年</span><div class="bar-track"><div class="bar-fill" style="width:62%;"></div></div><span class="mono" style="text-align:right;">216 (27%)</span></div>
-          <div class="bar-row"><span>5 年以上</span><div class="bar-track"><div class="bar-fill" style="width:38%;"></div></div><span class="mono" style="text-align:right;">134 (16%)</span></div>
+          <div class="bar-row"><span>1 年以内</span><div class="bar-track"><div class="bar-fill" style="width:46%;"></div></div><span class="mono" style="text-align:right;">23 (23%)</span></div>
+          <div class="bar-row"><span>1 – 3 年</span><div class="bar-track"><div class="bar-fill" style="width:68%;"></div></div><span class="mono" style="text-align:right;">34 (34%)</span></div>
+          <div class="bar-row"><span>3 – 5 年</span><div class="bar-track"><div class="bar-fill" style="width:54%;"></div></div><span class="mono" style="text-align:right;">27 (27%)</span></div>
+          <div class="bar-row"><span>5 年以上</span><div class="bar-track"><div class="bar-fill" style="width:32%;"></div></div><span class="mono" style="text-align:right;">16 (16%)</span></div>
         </div>
         <div class="card">
           <div class="card-head"><h3 class="card-title">云端样本透视 · 含权与市场 <span class="tier l1">L1 必备透视</span></h3><span class="sub">行权/不含权分布</span></div>
-          <div class="bar-row"><span>不含权普通</span><div class="bar-track"><div class="bar-fill slate" style="width:68%;"></div></div><span class="mono" style="text-align:right;">412 (52%)</span></div>
-          <div class="bar-row"><span>永续债 (+N)</span><div class="bar-track"><div class="bar-fill" style="width:36%;"></div></div><span class="mono" style="text-align:right;">168 (21%)</span></div>
-          <div class="bar-row"><span>可回售/赎回</span><div class="bar-track"><div class="bar-fill" style="width:46%;"></div></div><span class="mono" style="text-align:right;">220 (27%)</span></div>
-          <div class="bar-row"><span>银行间/交易</span><div class="bar-track"><div class="bar-fill slate" style="width:60%;"></div></div><span class="mono" style="text-align:right;">480 / 320</span></div>
+          <div class="bar-row"><span>不含权普通</span><div class="bar-track"><div class="bar-fill slate" style="width:68%;"></div></div><span class="mono" style="text-align:right;">52 (52%)</span></div>
+          <div class="bar-row"><span>永续债 (+N)</span><div class="bar-track"><div class="bar-fill" style="width:36%;"></div></div><span class="mono" style="text-align:right;">21 (21%)</span></div>
+          <div class="bar-row"><span>可回售/赎回</span><div class="bar-track"><div class="bar-fill" style="width:46%;"></div></div><span class="mono" style="text-align:right;">27 (27%)</span></div>
+          <div class="bar-row"><span>银行间/交易</span><div class="bar-track"><div class="bar-fill slate" style="width:60%;"></div></div><span class="mono" style="text-align:right;">60 / 40</span></div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div><h3 class="card-title">云端精选券池浏览器 <span class="tier l2">L2 复用浏览器布局</span></h3><div class="sub">直观看清 Supabase 中每只债券的覆盖区间与同步状态，支持即时增删</div></div>
+          <div><h3 class="card-title">云端精选券池浏览器 <span class="tier l2">L2 复用浏览器布局</span></h3><div class="sub">直观看清 Supabase 中每只债券的覆盖区间与数据差异，支持随时扩充名单</div></div>
           <div class="row">
             <button class="btn">+ 从本地库加入</button>
             <button class="btn danger">移出所选</button>
@@ -834,16 +858,16 @@
           <input type="text" placeholder="搜代码 / 简称 / 发行人" style="width:200px;" />
           <select><option>期限：全部</option><option>1年以内</option><option>1-3年</option><option>3-5年</option><option>5年以上</option></select>
           <select><option>含权：全部</option><option>不含权</option><option>永续</option><option>含回售/赎回</option></select>
-          <select><option>状态：全部</option><option>已对齐</option><option>待增量补推</option><option>新增待上传</option><option>待移除</option></select>
-          <input type="text" class="mono" value="目标区间：2023-01 ~ 2026-12" style="width:205px; margin-left:auto;" />
+          <select><option>状态：全部</option><option>已对齐</option><option>待增量补推</option><option>新增待上传</option><option>本地/云端差异</option></select>
+          <input type="text" class="mono" value="目标区间：2024-01 ~ 2026-12" style="width:205px; margin-left:auto;" />
         </div>
         <table>
           <thead><tr><th><input type="checkbox" /></th><th>代码</th><th>简称</th><th>发行人</th><th>期限 / 含权</th><th>云端区间</th><th>本地区间</th><th>同步状态</th></tr></thead>
           <tbody>
-            <tr><td><input type="checkbox" /></td><td class="mono">232680045.IB</td><td>23建发MTN005</td><td>厦门建发集团</td><td>5Y · 不含权</td><td class="mono">2023-10 ~ 2026-11</td><td class="mono">2023-10 ~ 2026-12</td><td><span class="ind accent"><i></i>待补推 7 天</span></td></tr>
+            <tr><td><input type="checkbox" /></td><td class="mono">232680045.IB</td><td>23建发MTN005</td><td>厦门建发集团</td><td>5Y · 不含权</td><td class="mono">2024-01 ~ 2026-11</td><td class="mono">2023-10 ~ 2026-12</td><td><span class="ind accent"><i></i>待补推 10 天</span></td></tr>
             <tr><td><input type="checkbox" /></td><td class="mono">240531.SH</td><td>24建集Y1</td><td>厦门建发集团</td><td>3+N · 永续</td><td class="mono">—（未上云）</td><td class="mono">2024-01 ~ 2026-12</td><td><span class="ind ok"><i></i>新增待上传</span></td></tr>
             <tr><td><input type="checkbox" /></td><td class="mono">232480007.IB</td><td>23某债07</td><td>某发行人</td><td>10+5 · 含权</td><td class="mono">2024-02 ~ 2026-11</td><td class="mono">2024-02 ~ 2026-11</td><td><span class="ind ok"><i></i>已对齐</span></td></tr>
-            <tr><td><input type="checkbox" /></td><td class="mono">102682614.IB</td><td>26某债14</td><td>某多券主体</td><td>3Y · 不含权</td><td class="mono">2026-07 ~ 2026-11</td><td class="mono">2026-07 ~ 2026-11</td><td><span class="ind danger"><i></i>已移出 · 待清理</span></td></tr>
+            <tr><td><input type="checkbox" /></td><td class="mono">102682614.IB</td><td>26某债14</td><td>某多券主体</td><td>3Y · 不含权</td><td class="mono">2026-07 ~ 2026-11</td><td class="mono">—（本地已删）</td><td><span class="ind warn"><i></i>数据差异 · 待确认</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -862,6 +886,9 @@
     btn.classList.toggle('off', off);
     btn.textContent = off ? '参考等级标注：关' : '参考等级标注：开 (L1/L2/L3)';
   }
+  function togglePanel(id) {
+    document.getElementById(id).classList.toggle('hidden');
+  }
   function setMode(mode, btn) {
     document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
     if (btn) btn.classList.add('active');
@@ -873,12 +900,12 @@
     if (mode === 'cloud') {
       sidebar.classList.add('hidden');
       cloudHeader.classList.remove('hidden');
-      dashDesc.textContent = '云端公开只读版 · 沿用现有看板逻辑，统一暖陶液态玻璃风格，无 ChatGPT 标识';
+      dashDesc.textContent = '云端公开只读版 · 与桌面端 100% 统一双皮肤，走 Supabase RPC 与 IndexedDB 缓存，无 ChatGPT 标识';
       openPage('dashboard');
     } else {
       sidebar.classList.remove('hidden');
       cloudHeader.classList.add('hidden');
-      dashDesc.textContent = '沿用现有看板图表与交互，统一应用暖陶液态玻璃风格并彻底移除 ChatGPT 标识';
+      dashDesc.textContent = '沿用现有原生 SVG 图表与交互，全站彻底统一双皮肤并移除 ChatGPT / DataAppShell 依赖';
       if (mode === 'local-admin') {
         adminSection.classList.remove('hidden');
       } else {
@@ -905,7 +932,14 @@
   function switchDash(btn, name) {
     btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('dash-view-label').innerHTML = '现有看板图表区域 · ' + name + ' <span class="tier l3">L3 占位示意</span>';
+    document.getElementById('dash-view-label').innerHTML = '现有看板区域 · ' + name + ' <span class="tier l3">L3 占位示意</span>';
+  }
+  function switchDetailTab(btn, which) {
+    btn.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('detail-val').classList.toggle('hidden', which !== 'val');
+    document.getElementById('detail-wind_ib').classList.toggle('hidden', which !== 'wind_ib');
+    document.getElementById('detail-other').classList.toggle('hidden', which === 'val' || which === 'wind_ib');
   }
   function unlockAdmin() {
     setMode('local-admin', document.querySelectorAll('.mode-btn')[1]);
