@@ -8,7 +8,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from backend.app.db.bootstrap import bootstrap_cold_start
+from backend.app.main import create_app
 from scripts.gen_stress_catalog import generate_stress_db
 
 
@@ -93,6 +96,8 @@ def test_verify_only_cli_and_cold_start_bootstrap(tmp_path):
     source_sha = hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
     target = bootstrap_cold_start(tmp_path)
     assert target == tmp_path / "observatory_v2.sqlite"
+    # Phase 1 (cold start): the copy is byte-identical to the source fixture.
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == source_sha
     # Source fixture is untouched by cold start.
     assert hashlib.sha256(GOLDEN.read_bytes()).hexdigest() == source_sha
     assert not list(tmp_path.glob("*.tmp"))
@@ -100,9 +105,14 @@ def test_verify_only_cli_and_cold_start_bootstrap(tmp_path):
         assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "2"
-        # Logical data must match the source fixture row-for-row on all 9
-        # business tables (file bytes may differ once WAL is enabled, so a
-        # raw sha comparison is not valid here).
+    # Phase 2 (app open): WAL is enabled by create_app, never by bootstrap
+    # and never by the test itself. Query the actual mode afterwards ---
+    # setting it here would only prove the setter works.
+    create_app(db_path=target)
+    with sqlite3.connect(target) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+    # Logical data must still match the source fixture row-for-row on all
+    # 9 business tables after WAL enablement.
     golden = sqlite3.connect(f"file:{GOLDEN}?mode=ro", uri=True)
     tables = ("bonds", "dm_trades", "dm_valuations", "wind_interbank_daily",
               "dm_exchange_daily", "historical_outstanding", "market_calendar",
@@ -115,7 +125,6 @@ def test_verify_only_cli_and_cold_start_bootstrap(tmp_path):
         "benchmark_curves": "curve_id,trade_date,tenor_years",
     }
     with sqlite3.connect(target) as connection:
-        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
         for table in tables:
             expected = golden.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall()
             actual = connection.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall()
@@ -127,6 +136,15 @@ def test_verify_only_cli_and_cold_start_bootstrap(tmp_path):
     bootstrap_cold_start(tmp_path)
     with sqlite3.connect(target) as connection:
         assert connection.execute("SELECT value FROM schema_meta WHERE key='user_sentinel'").fetchone()[0] == "keep"
+    # Source digest protection holds throughout.
+    assert hashlib.sha256(GOLDEN.read_bytes()).hexdigest() == source_sha
+
+
+def test_create_app_rejects_explicit_bundled_golden_path():
+    # Phase 2 guard: the bundled sample is read-only and must never
+    # become the work database (WAL/writes would mutate the shipped file).
+    with pytest.raises(ValueError, match="bundled"):
+        create_app(db_path=GOLDEN)
 
 
 def test_stress_generator_creates_50k_bonds(tmp_path):
