@@ -46,7 +46,10 @@ def test_roundtrip_sqlite_package_exact_restore(tmp_path):
         assert set(BUSINESS) <= tables
     target = tmp_path / "target.sqlite"
     init_database(target)
-    preview = preview_package(target, package, "sqlite")
+    # Full golden restore is a backup-restore path: ordinary preview still
+    # blocks the 3 DM-less bonds (see test_full_snapshot_metadata_...), while
+    # the lossless restore must bypass that gate explicitly.
+    preview = preview_package(target, package, "sqlite", restore_backup=True)
     assert preview["blocked_new_bonds"] == []
     commit_package(target, preview["preview_token"])
     for table in BUSINESS:

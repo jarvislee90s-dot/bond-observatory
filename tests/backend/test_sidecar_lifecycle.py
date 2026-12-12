@@ -31,11 +31,22 @@ def test_cold_start_copies_golden_db_atomically(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "_MEIPASS", str(frozen), raising=False)
     data = tmp_path / "cold-data"
     monkeypatch.setenv("BOND_OBS_DATA_DIR", str(data))
+    source_sha = hashlib.sha256((RESOURCES / "golden_observatory.sqlite").read_bytes()).hexdigest()
     target = bootstrap_cold_start()
-    assert hashlib.sha256(target.read_bytes()).hexdigest() == hashlib.sha256((RESOURCES / "golden_observatory.sqlite").read_bytes()).hexdigest()
+    # WAL enablement changes file bytes, so do not compare raw sha of the
+    # target against the source; compare logical contents instead, and
+    # verify the (read-only) source fixture hash is unchanged.
+    assert hashlib.sha256((RESOURCES / "golden_observatory.sqlite").read_bytes()).hexdigest() == source_sha
     assert not list(data.glob("*.tmp"))
+    golden = sqlite3.connect(f"file:{RESOURCES / 'golden_observatory.sqlite'}?mode=ro", uri=True)
     with sqlite3.connect(target) as connection:
+        assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        for table in ("bonds", "dm_trades", "dm_valuations", "wind_interbank_daily",
+                      "dm_exchange_daily", "historical_outstanding", "market_calendar",
+                      "curve_registry", "benchmark_curves"):
+            assert connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] ==                    golden.execute(f"SELECT count(*) FROM {table}").fetchone()[0], table
+    golden.close()
 
 
 def _free_port():

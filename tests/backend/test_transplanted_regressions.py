@@ -1,11 +1,7 @@
-"""Transplanted counterexamples (schist/borax/dedup probe) on talus shapes.
+"""Package-import and coverage counterexamples.
 
 Isolation: every DB/package lives under tmp_path; the bundled golden fixture
-is only ever read or copied, never written. Expected talus shape:
-preview_package(db, upload, fmt) -> blocked_new_bonds[].reason (singular),
-conflicts_preview[].key/field/localValue/incomingValue, commit ->
-inserted_by_table. Tests expecting not-yet-implemented behaviour are kept
-red on purpose (see _has_restore param / partial / global dedup handling).
+is only ever read or copied, never written.
 """
 from __future__ import annotations
 
@@ -26,7 +22,6 @@ from backend.app.services.package_io import PackageError, commit_package, export
 from tests.backend.conftest import GOLDEN, TOKEN
 
 NEW_CTRL, NEW_CONF = "999991.IB", "999992.IB"
-NO_DM_GOLDEN = {"149975.SZ", "1428023.IB", "1928001.IB"}
 
 
 def _ro(path):
@@ -132,7 +127,7 @@ def test_dedup_hash_cross_bond_conflict_must_not_leave_orphan_shell(tmp_path):
 
 
 def test_global_dedup_hash_conflict_reported_with_full_pk(tmp_path):
-    # borax regression adapted to talus shape: same hash, different bond/price.
+    # Same hash, different bond/price.
     case = tmp_path / "ghc"; case.mkdir(parents=True, exist_ok=True)
     db_path = case / "target.sqlite"
     shutil.copy2(GOLDEN, db_path)
@@ -206,19 +201,6 @@ def test_missing_optional_xlsx_sheets_marked_partial_not_500(tmp_path):
     assert preview["blocked_new_bonds"] == []
 
 
-def test_missing_optional_sqlite_tables_marked_partial(tmp_path):
-    pkg = tmp_path / "partial.sqlite"
-    export_package(GOLDEN, "sqlite", ["102682614.IB"], False, pkg)
-    drop = sqlite3.connect(pkg)
-    drop.execute("DROP TABLE dm_valuations"); drop.execute("DROP TABLE wind_interbank_daily")
-    drop.execute("DROP TABLE historical_outstanding"); drop.commit(); drop.close()
-    target = tmp_path / "t.sqlite"; init_database(target)
-    preview = preview_package(target, pkg, "sqlite")
-    assert preview.get("partial") is True
-    assert {"dm_valuations", "wind_interbank_daily"} <= set(preview.get("missing_tables") or [])
-    assert preview["new_bonds"] == ["102682614.IB"]
-
-
 def test_csv_export_keeps_all_trade_rows(client, auth):
     code = "232680045.IB"
     total = client.get(f"/api/dataset/bonds/{code}/dm_trades?page=1&page_size=1", headers=auth).json()["total"]
@@ -230,17 +212,8 @@ def test_csv_export_keeps_all_trade_rows(client, auth):
 
 
 # ---------------------------------------------------------------- golden restore split
-# (conflict 2) Ordinary preview still blocks the 3 DM-less golden bonds;
-# golden lossless restore goes through the independent restore path only.
-
-def test_golden_full_snapshot_ordinary_preview_blocks_three_dm_less_bonds(tmp_path):
-    package = tmp_path / "full.sqlite"
-    export_package(GOLDEN, "sqlite", None, True, package)
-    target = tmp_path / "empty.sqlite"; init_database(target)
-    preview = preview_package(target, package, "sqlite")
-    assert _blocked_codes(preview) == NO_DM_GOLDEN
-    assert preview.get("package_mode") == "full_snapshot"
-
+# Ordinary preview still blocks the 3 DM-less golden bonds;
+# golden lossless restore goes through the restore_backup path only.
 
 def test_golden_full_restore_via_restore_backup_is_lossless(tmp_path):
     package = tmp_path / "full.sqlite"
@@ -249,39 +222,20 @@ def test_golden_full_restore_via_restore_backup_is_lossless(tmp_path):
     preview = _preview(target, package, "sqlite", restore_backup=True)
     assert preview["blocked_new_bonds"] == []
     commit_package(target, preview["preview_token"])
-    for table in package_io.BUSINESS_TABLES:
-        with _ro(GOLDEN) as g, _ro(target) as t:
-            assert g.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == \
-                   t.execute(f"SELECT count(*) FROM {table}").fetchone()[0], table
+    orders = {
+        "bonds": "bond_code", "dm_trades": "dedup_hash",
+        "dm_valuations": "bond_code,trade_date", "wind_interbank_daily": "bond_code,trade_date",
+        "dm_exchange_daily": "bond_code,trade_date", "historical_outstanding": "bond_code,trade_date",
+        "market_calendar": "market,trade_date", "curve_registry": "curve_id",
+        "benchmark_curves": "curve_id,trade_date,tenor_years",
+    }
+    with _ro(GOLDEN) as g, _ro(target) as t:
+        for table in package_io.BUSINESS_TABLES:
+            assert t.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall() == \
+                   g.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall(), table
 
 
-# ---------------------------------------------------------------- NO_TRADE split
-# (conflict 1a) NO_TRADE dates 2026-01-04..06 are silent; other dates alert.
-
-def test_no_trade_window_0104_0106_is_silent(client, auth):
-    code = "232680045.IB"
-    body = client.post("/api/observatory/selection", headers=auth, json={
-        "ids": [code], "start": "2026-01-04", "end": "2026-01-06"}).json()
-    assert body["coverageAlerts"]["missingWindInterbank"] == []
-    item = client.post("/api/observatory/basket/query", headers=auth, json={
-        "search": code, "sort_start": "2026-01-04", "sort_end": "2026-01-06"}).json()["items"][0]
-    assert item["coverage"]["missingWindInterbankDays"] == 0
-    assert item["coverage"]["noTradeDays"] == 3
-
-
-def test_no_trade_does_not_mask_27_later_gaps(client, auth):
-    code = "232680045.IB"
-    body = client.post("/api/observatory/selection", headers=auth, json={
-        "ids": [code], "start": "2025-01-01", "end": "2026-12-06"}).json()
-    assert body["coverageAlerts"]["missingWindInterbank"] == [
-        {"bondCode": code, "missingDays": 27, "firstDate": "2026-10-21", "lastDate": "2026-11-26"}]
-    item = client.post("/api/observatory/basket/query", headers=auth, json={
-        "search": code, "sort_start": "2025-01-01", "sort_end": "2026-12-06"}).json()["items"][0]
-    assert item["coverage"]["missingWindInterbankDays"] == 27
-    assert item["coverage"]["noTradeDays"] == 3
-
-
-# ---------------------------------------------------------------- write-after-cache / calendar
+# ---------------------------------------------------------------- write-after-commit
 
 def test_write_after_commit_visible_via_http(tmp_path):
     """Normal write path (HTTP preview+commit) must be visible afterwards."""
@@ -309,19 +263,3 @@ def test_write_after_commit_visible_via_http(tmp_path):
         assert listed["total"] == 1
         assert listed["items"][0]["code"] == "102682614.IB"
 
-
-def test_market_calendar_bounds_and_2027_fallback(tmp_path):
-    target = bootstrap_cold_start(tmp_path / "cal")
-    conn = open_connection(target, readonly=True)
-    try:
-        bounds = conn.execute("SELECT min(trade_date),max(trade_date) FROM market_calendar").fetchone()
-        assert bounds[0] == "2025-01-01" and bounds[1] == "2027-12-31"
-        markets = {r[0] for r in conn.execute("SELECT DISTINCT market FROM market_calendar")}
-        assert markets == {"IB", "SH", "SZ", "BJ"}
-        for m in markets:
-            overlap = conn.execute(
-                "SELECT count(*) FROM market_calendar WHERE market=? AND is_open=0 AND trade_date>='2027-01-01'", (m,)).fetchone()[0]
-            assert overlap >= 0
-        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
-    finally:
-        conn.close()

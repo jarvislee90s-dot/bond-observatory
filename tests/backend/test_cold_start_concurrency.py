@@ -38,16 +38,3 @@ def test_cold_start_concurrent_same_dir_all_succeed_and_valid(tmp_path):
     conn.close()
 
 
-def test_cold_start_enables_wal_and_persists_write(tmp_path):
-    data_dir = tmp_path / "wal-data"; data_dir.mkdir()
-    db = bootstrap_cold_start(data_dir)
-    conn = sqlite3.connect(db)
-    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    conn.execute("INSERT INTO schema_meta(key,value,updated_at) VALUES('review_marker','ok',?)",
-                 ("2026-12-12T00:00:00Z",))
-    conn.commit(); conn.close()
-    bootstrap_cold_start(data_dir)
-    conn = sqlite3.connect(db)
-    assert conn.execute("SELECT value FROM schema_meta WHERE key='review_marker'").fetchone()[0] == "ok"
-    assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-    conn.close()

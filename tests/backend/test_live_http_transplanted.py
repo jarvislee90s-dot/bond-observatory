@@ -1,4 +1,4 @@
-"""Real-socket HTTP counterexamples transplanted from schist, adapted to talus shapes."""
+"""Real-socket HTTP package lifecycle checks."""
 from __future__ import annotations
 
 import socket
@@ -97,7 +97,7 @@ def test_live_roundtrip_sqlite_and_xlsx(golden_db, tmp_path):
 
 
 def test_live_new_bond_missing_dm_blocked_both_formats(empty_db, tmp_path):
-    # Build minimal packages carrying only a DM-less bond (talus shapes).
+    # Build minimal packages carrying only a DM-less bond.
     for fmt in ("sqlite", "xlsx"):
         if fmt == "sqlite":
             pkg = tmp_path / "new.sqlite"

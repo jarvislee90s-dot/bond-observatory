@@ -90,14 +90,37 @@ def test_verify_only_cli_and_cold_start_bootstrap(tmp_path):
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "OK: golden fixture & fallback_calendar verified" in completed.stdout
+    source_sha = hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
     target = bootstrap_cold_start(tmp_path)
     assert target == tmp_path / "observatory_v2.sqlite"
-    assert hashlib.sha256(target.read_bytes()).hexdigest() == hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
+    # Source fixture is untouched by cold start.
+    assert hashlib.sha256(GOLDEN.read_bytes()).hexdigest() == source_sha
     assert not list(tmp_path.glob("*.tmp"))
     with sqlite3.connect(target) as connection:
         assert connection.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
         assert connection.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == "2"
+        # Logical data must match the source fixture row-for-row on all 9
+        # business tables (file bytes may differ once WAL is enabled, so a
+        # raw sha comparison is not valid here).
+    golden = sqlite3.connect(f"file:{GOLDEN}?mode=ro", uri=True)
+    tables = ("bonds", "dm_trades", "dm_valuations", "wind_interbank_daily",
+              "dm_exchange_daily", "historical_outstanding", "market_calendar",
+              "curve_registry", "benchmark_curves")
+    orders = {
+        "bonds": "bond_code", "dm_trades": "dedup_hash",
+        "dm_valuations": "bond_code,trade_date", "wind_interbank_daily": "bond_code,trade_date",
+        "dm_exchange_daily": "bond_code,trade_date", "historical_outstanding": "bond_code,trade_date",
+        "market_calendar": "market,trade_date", "curve_registry": "curve_id",
+        "benchmark_curves": "curve_id,trade_date,tenor_years",
+    }
+    with sqlite3.connect(target) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0].lower() == "wal"
+        for table in tables:
+            expected = golden.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall()
+            actual = connection.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall()
+            assert actual == expected, table
+    golden.close()
     # An existing valid user database is never replaced by the fixture.
     with sqlite3.connect(target) as connection:
         connection.execute("INSERT INTO schema_meta VALUES('user_sentinel','keep','now')")

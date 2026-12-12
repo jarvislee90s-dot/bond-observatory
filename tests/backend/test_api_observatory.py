@@ -50,7 +50,11 @@ def test_meta_issuers_and_trades_contract(client, auth):
 
 @pytest.mark.parametrize(
     ("bond_code", "approx", "missing"),
-    [("240531.SH", 1, 0), ("232480007.IB", 0, 1), ("232680045.IB", 0, 0)],
+    # 232680045.IB full-range window 2025-01-01..2026-12-06 has 27 uncollected
+    # days (2026-10-21..11-26) beyond its 3 NO_TRADE days, so it alerts;
+    # the NO_TRADE-only window expectation lives in
+    # test_self_review_boundaries (2026-01-04..06 silent).
+    [("240531.SH", 1, 0), ("232480007.IB", 0, 1), ("232680045.IB", 0, 1)],
 )
 def test_selection_coverage_alerts_exact_semantics(client, auth, bond_code, approx, missing):
     response = client.post(
