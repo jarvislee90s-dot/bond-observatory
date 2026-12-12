@@ -58,23 +58,54 @@ fn local_request(port: u16, method: &str, path: &str, token: &str) -> bool {
 fn bind_kill_on_parent_exit(pid: u32) {
     use std::mem::{size_of, zeroed};
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::JobObjects::*;
-    use windows_sys::Win32::System::Threading::*;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
+        JobObjectExtendedLimitInformation, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+
+    // SAFETY: every handle below is owned by this function. The job handle is
+    // deliberately leaked for the lifetime of the desktop process: Windows
+    // closes it when the process exits and then terminates every assigned
+    // sidecar process, including PyInstaller's extraction child.
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() { return; }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFO = zeroed();
+        if job.is_null() {
+            eprintln!("Could not create the sidecar kill-on-close job object");
+            return;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as *const _, size_of::<JOBOBJECT_EXTENDED_LIMIT_INFO>() as u32) == 0 {
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const _,
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+        {
+            eprintln!("Could not configure the sidecar kill-on-close job object");
+            CloseHandle(job);
             return;
         }
         let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
-        if !process.is_null() {
-            AssignProcessToJobObject(job, process);
-            CloseHandle(process);
+        if process.is_null() {
+            eprintln!("Could not open the sidecar process to assign its job object");
+            CloseHandle(job);
+            return;
         }
-        // Keep the job handle open for the parent's lifetime. The OS closes it on exit and kills
-        // every assigned child, including forced termination and installer-update paths.
+        let assigned = AssignProcessToJobObject(job, process);
+        CloseHandle(process);
+        if assigned == 0 {
+            // The plugin's own process-group job still terminates the sidecar on
+            // explicit shutdown; the Python parent-PID watchdog covers crashes.
+            eprintln!("Could not assign the sidecar to the kill-on-close job object");
+            CloseHandle(job);
+            return;
+        }
+        // The job handle intentionally stays open for the parent's lifetime:
+        // HANDLE has no Drop, so leaving this scope neither closes it nor kills
+        // the assigned sidecar. Windows closes it when the desktop process exits.
     }
 }
 
@@ -89,10 +120,14 @@ pub fn start(app: &AppHandle) -> Result<SidecarState, Box<dyn std::error::Error>
         .env("BOND_OBS_PORT", port.to_string())
         .env("BOND_OBS_TOKEN", &token)
         .env("BOND_OBS_PARENT_PID", std::process::id().to_string())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    let command = command.set_process_group(true);
+        .kill_on_drop(true)
+        // POSIX: dedicated process group so one kill reaps PyInstaller's child too.
+        // Windows: starts the sidecar suspended and puts it in a plugin-owned job
+        // object before it can spawn children, then resumes it.
+        .set_process_group(true);
     let (mut events, child) = command.spawn()?;
+    // Extra kill-on-close job: the plugin job terminates on explicit shutdown,
+    // this one also covers an abrupt desktop exit (crash or forced kill).
     bind_kill_on_parent_exit(child.pid());
     tauri::async_runtime::spawn(async move { while events.recv().await.is_some() {} });
     Ok(SidecarState { port, token, child: Mutex::new(Some(child)), closing: AtomicBool::new(false) })

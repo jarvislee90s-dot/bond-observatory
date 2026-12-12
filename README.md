@@ -103,6 +103,14 @@ py -3.12 -m venv .venv
 
 构建需要 Node.js 和本机安装的 Data App 构建器，必要时可指定 `NODE`、`DATA_APP_BUILDER`。单券日序列和逐笔明细分别打包，网页按所选债券和功能加载。正式发布前核对 Excel 回执、首页快照和数据分包，浏览器抽查行情、明细和筹码。
 
+旧版静态网页仍使用已退役的 Data App 外壳，其源码不再进入生产前端目录。`site/build.py` 会按以下顺序取源，构建结束后删除临时目录，依赖、构建产物和本地缓存不会混入发布包：
+
+1. `BOND_OBS_LEGACY_APP_SOURCE` 指向的离线源码目录（需含 `index.html`、`package.json`、`package-lock.json`、`protected-runtime.json`、`scripts/verify-protected-runtime.mjs`、`src/data.json`、`src/main.jsx`、`src/theme.css` 与 `src/content/`）；
+2. `BOND_OBS_LEGACY_APP_REF` 指定的 Git 提交；
+3. 当前历史中最近一个仍含完整旧壳的提交，浅克隆时回退到公开基线提交。
+
+构建还要求本地存在审核过的 `data/base/`。同一输入、同一 Node 与构建器版本应得到逐字节一致的网页与分包；旧流程以固定 gzip 时间戳和内容寻址文件名实现可复现输出。
+
 获授权后，在本项目目录发布已验收的包：
 
 ```powershell
@@ -110,6 +118,37 @@ npx.cmd --yes wrangler@4.160.1 pages deploy "<本次通过验收的 pages 目录
 ```
 
 发布后核对正式域名的首页、快照和样本分包，记录发布编号，再更新本地指针及同快照 Excel。
+
+## 本地桌面版
+
+阶段一提供 FastAPI + SQLite 本地底座与 Tauri v2 桌面壳，冷启动复制内置的 24 券黄金样本，不连接外部采集源。桌面安装包不要求用户另装 Python。
+
+```bash
+# 依赖（Python 3.11+，Node.js 22+）
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+npm --prefix site/app install
+
+# 前端单测与双构建，--mode 保证 cmd/PowerShell/POSIX 行为一致
+npm --prefix site/app test
+npm --prefix site/app run build:local
+npm --prefix site/app run build:cloud
+
+# 打包 Sidecar（按宿主 Rust target triple 命名），再构建桌面安装包
+.venv/bin/pyinstaller --noconfirm --clean --distpath src-tauri/binaries \
+  --workpath .tmp/pyinstaller backend/bond_observatory_sidecar.spec
+(cd site/app && npx tauri build)
+```
+
+`tauri.conf.json` 的 `beforeBuildCommand` 以仓库根为工作目录执行 `npm --prefix site/app run build:local`，不依赖调用者所在目录。Windows 交叉打包时可设 `TAURI_ENV_TARGET_TRIPLE`，让 Sidecar 文件名与 Tauri 的 `externalBin` 目标三元组一致。开发模式运行 `(cd site/app && npx tauri dev)`。
+
+环境限制：
+
+- 当前工作区已验证前端双构建、前端单测、Rust 单元测试与冻结 Sidecar 健康检查；完整桌面安装包、关窗清理与三次启停由验收人在 macOS 上执行。
+- Windows 安装包、任务对象（Job Object）行为、Windows 路径与 Sidecar 命名需在 Windows 主机复验；仓库仅保证该代码路径可通过交叉类型检查。
+- 安装包未做开发者签名或公证；macOS 首次打开需按系统提示放行。
+- 旧静态发布构建依赖可用的 Git 历史或显式离线源码，并依赖本机安装的 Data App 构建器；CI 缓存需同时保留 `data/base/` 与相应提交。
+- 双构建与桌面产物均按当前锁文件安装依赖；升级 Node、Vite 或 PyInstaller 可能改变产物字节，发布前应重新验收。
 
 ## 历史兼容
 

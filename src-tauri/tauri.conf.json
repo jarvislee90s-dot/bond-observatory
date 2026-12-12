@@ -6,7 +6,14 @@
   "build": {
     "frontendDist": "../site/app/dist-local",
     "devUrl": "http://127.0.0.1:5173/index.local.html",
-    "beforeBuildCommand": "npm run build:local"
+    "beforeDevCommand": {
+      "script": "npm --prefix site/app run dev -- --port 5173",
+      "cwd": ".."
+    },
+    "beforeBuildCommand": {
+      "script": "npm --prefix site/app run build:local",
+      "cwd": ".."
+    }
   },
   "bundle": {
     "active": true,

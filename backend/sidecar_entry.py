@@ -37,7 +37,10 @@ def main() -> int:
 
     def watch_desktop_parent():
         parent = int(os.environ.get("BOND_OBS_PARENT_PID", "0"))
-        if parent <= 0:
+        if parent <= 0 or sys.platform == "win32":
+            # Windows has no signal-0 probe: os.kill(parent, 0) would call
+            # TerminateProcess instead of checking liveness. Parent exit there is
+            # handled by the kill-on-close Job Objects created by the desktop shell.
             return
         while True:
             try:

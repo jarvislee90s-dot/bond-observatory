@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "start": "vite",
     "build": "npm run build:local",
-    "build:local": "BUILD_TARGET=local vite build",
-    "build:cloud": "BUILD_TARGET=cloud vite build",
+    "build:local": "vite build --mode desktop",
+    "build:cloud": "vite build --mode cloud",
+    "preview": "vite preview",
     "test": "node --test tests/*.test.mjs src/content/shared/observatory/*.test.mjs",
     "test:e2e": "playwright test --config=playwright.config.mjs",
     "test:e2e:stress": "playwright test --config=playwright.stress.config.mjs",
