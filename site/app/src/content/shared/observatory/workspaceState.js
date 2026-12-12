@@ -1,6 +1,8 @@
 // 专题导航与公共配置的共享状态：hash 路由、日期校验、校验边界与公共篮子状态。
 export const ROUTES=['config','market','chips'];
 export const LEGACY_BOUNDS={first:'2019-01-01',last:'2026-10-31'};
+// Legacy export retained for the unchanged pure-model compatibility tests; production defaults
+// are supplied asynchronously by adapter.getMeta().
 export const DEFAULT_IDS=['149975.SZ','149358.SZ','232480106.IB','232480033.IB','148438.SZ','148775.SZ'];
 export const PREVIEW_IDS=['031770014.IB','1528009.IB'];
 
@@ -35,6 +37,6 @@ export function boundsFor(adapter) {
   return range&&range.first&&range.last?{first:range.first,last:range.last}:LEGACY_BOUNDS;
 }
 
-export function createSharedState({ids=DEFAULT_IDS,bounds=LEGACY_BOUNDS,start=bounds.first,end=bounds.last}={}) {
+export function createSharedState({ids=[],bounds=LEGACY_BOUNDS,start=bounds.first,end=bounds.last}={}) {
   return {ids:[...ids],hidden:new Set(),start,end};
 }

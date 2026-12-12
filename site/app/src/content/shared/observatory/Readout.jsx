@@ -1,17 +1,19 @@
-import React,{useState} from 'react';
+import React,{useMemo,useState} from 'react';
 import {finite} from './calculation.js';
 import {formatVolume,provenanceSummary} from './Plots.jsx';
+import {buildReadoutIndex} from './readoutIndex.js';
 import {priceUnit,readRuler} from './viewModel.js';
 const fmt=(value,unit)=>finite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4})+' '+unit:'缺失';
 export function Readout({lanes,date,unit,stacked,colors,faceUnit,metric}) {
   const detail=p=>p&&<>{metric!=='face'&&<> · 成交面额 {finite(p.face)?formatVolume(p.face,faceUnit)+' '+faceUnit:'缺失'}</>}{p.relativeInfo?' · 基期 '+p.relativeInfo.count+'/'+p.relativeInfo.window:''}</>;
   const periodInfo=row=>row?.start&&<small> · {row.start} 至 {row.end} · {row.tradingDays} 个交易日{row.truncated?' · 边界截短':''}</small>;
   const coverage=p=>p?.validDays!=null&&<small> · 有效 {p.validDays}/{p.totalDays} 天</small>;
+  const readoutIndex=useMemo(()=>buildReadoutIndex(lanes),[lanes]);
   const display=value=>finite(value)?formatVolume(value,unit)+' '+unit:'缺失';
   return <section aria-label="量能日期读数" className="bo-readout">
     <h3>量能读数 {date||''}</h3>
     {!date?<p>悬停查看当日量能，点击量柱锁定日期。</p>:<div className="bo-readout-cards">{lanes.map(lane=>{
-      const row=lane.rows.find(r=>r.date===date);
+      const row=readoutIndex.get(lane.id)?.get(date);
       if(!stacked||!row)return <div key={lane.id}><strong>{lane.label}</strong><span>{finite(row?.value)?display(row.value):row?.parts[0]?.reason||'缺当日成交面额'}{detail(row?.parts[0])}{periodInfo(row)}{coverage(row?.parts[0])}</span></div>;
       const issuerRate=lane.metric==='turnover';
       const partial=issuerRate?row.partial:row.covered<row.totalMembers;

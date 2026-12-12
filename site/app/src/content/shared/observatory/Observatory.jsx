@@ -1,23 +1,25 @@
 import React,{useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {DataComponent,useDataApp} from '../../../data-app-public.jsx';
+import {ObservatoryFrame,SourceDrawer} from '../../../components/ObservatoryFrame.jsx';
+import CoverageBanner from '../../../components/CoverageBanner.jsx';
 import {Legend} from './Basket.jsx';
 import {legendGroupMembers} from './legendGroups.js';
-import {boundsFor,parseDateInput} from './workspaceState.js';
+import {parseDateInput} from './workspaceState.js';
 import {ObservationRange} from './ObservationRange.jsx';
 import {chartDates} from './tradingAxis.js';
 import {dateScale,MarketPane,VolumePane} from './Plots.jsx';
 import {Readout} from './Readout.jsx';
 import ComparePanel from './ComparePanel.jsx';
-import {TradeDetails,tradeDetailRows} from './TradeDetails.jsx';
+import {PaginatedTradeDetails} from './TradeDetails.jsx';
 import {marketSeries,priceReadout,priceUnit,rulerAuditRows,volumeLanes,periodVolumeLanes,volumeUnit} from './viewModel.js';
+import {serializeSvgWithComputedTheme} from './svgExport.js';
 import {volumePeriods} from './volumePeriods.js';
 import './observatory.css';
 
 const EMPTY={observations:[],quantities:[],calendar:{},curveNodes:[],sourceRows:[]};
-const palette=['#176ca3','#a34226','#46763d','#73529c','#9a6416','#267d76','#a0426d','#596873'];
+const palette=Array.from({length:8},(_,index)=>`var(--chart-${index+1})`);
 const dashes=['','6 2','2 2','7 2 2 2'];
 const solidDashes=new Map();
-const colorAt=index=>palette[index]||'hsl('+((index*137.508)%360)+' 62% 42%)';
+const colorAt=index=>palette[index%palette.length];
 const metricLabels={price:'净价',yield:'收益率',spread:'共同基准利差'};
 
 function Check({label,checked,onChange}) {
@@ -60,22 +62,23 @@ function exportPlots(node,guide) {
       const marker=document.createElementNS('http://www.w3.org/2000/svg','line');
       marker.setAttribute('x1',guide.x);marker.setAttribute('x2',guide.x);
       marker.setAttribute('y1','0');marker.setAttribute('y2',height-20);
-      marker.setAttribute('stroke','#87909a');marker.setAttribute('stroke-width','.8');
+      marker.setAttribute('stroke','var(--chart-guide)');marker.setAttribute('stroke-width','.8');
       marker.setAttribute('stroke-dasharray','3 4');marker.setAttribute('opacity','.5');
       marker.setAttribute('pointer-events','none');
       plot.appendChild(marker);
     }
-    plot.querySelectorAll('text').forEach(text=>{text.setAttribute('fill','#303944');text.setAttribute('font-size','12')});
-    plot.querySelectorAll('.bo-gridline').forEach(line=>line.setAttribute('stroke','#d8dfe5'));
+    plot.querySelectorAll('text').forEach(text=>text.setAttribute('font-size','12'));
     root.appendChild(plot);y+=height;
   }
   root.setAttribute('height',String(y));
-  download(new Blob([new XMLSerializer().serializeToString(root)],{type:'image/svg+xml'}),'信用事件行情.svg');
+  root.style.position='fixed';root.style.left='-10000px';root.style.top='0';
+  document.body.appendChild(root);
+  const serialized=serializeSvgWithComputedTheme(root);root.remove();
+  download(new Blob([serialized],{type:'image/svg+xml'}),'信用事件行情.svg');
 }
-export default function Observatory({adapter,shared,active,onRange,onUseDefault,onToggle,defaultStart}) {
-  const {componentActions}=useDataApp();
+export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart}){
   const {ids,hidden,start,end}=shared;
-  const {first,last}=boundsFor(adapter);
+  const {first,last}=meta.observationBounds?.first?meta.observationBounds:meta.calendarBounds;
   const [tenorDate,setTenorDate]=useState(start),[tenorDraft,setTenorDraft]=useState(start),[tenorError,setTenorError]=useState('');
   const [tenorBasis,setTenorBasis]=useState('fixed');
   const [priceHoverDate,setPriceHoverDate]=useState(null);
@@ -84,9 +87,10 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
   const applyTenor=()=>{const value=parseDateInput(tenorDraft);if(value)resetTenor(value);else setTenorError('请输入有效日期，格式为 YYYY-MM-DD 或 YYYYMMDD。')};
   const [hover,setHover]=useState(null),[pin,setPin]=useState(null);
   const [pricePinDate,setPricePinDate]=useState(null);
-  const [market,setMarket]=useState({metric:'yield',mode:adapter.lazyDetails?'median':'scatter',period:'day',showValues:true,showTrades:true,interpolate:false,maxGap:30,family:adapter.families[0]||''});
+  const [market,setMarket]=useState({metric:'yield',mode:'median',period:'day',showValues:true,showTrades:true,interpolate:false,maxGap:30,family:meta.curveFamilies[0]||''});
   const [detailOpen,setDetailOpen]=useState(false);
   const [sourceStatus,setSourceStatus]=useState('');
+  const [sourceDrawer,setSourceDrawer]=useState({open:false,rows:[]});
   const sourceRequest=useRef(null);
   const [colorMode,setColorMode]=useState('bond'),[hoverBond,setHoverBond]=useState(null),[focusedBond,setFocusedBond]=useState(null);
   const [legendMode,setLegendMode]=useState('issuer'),[legendDefinitions,setLegendDefinitions]=useState([]);
@@ -107,7 +111,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
   };
   const resetPeriod=()=>{setPeriodApplied(null);setPeriodDraft({anchor:end,period:'1'});setPeriodError('');setPeriodData({key:'',data:EMPTY,error:''})};
   const [result,setResult]=useState({key:'',source:null,data:EMPTY,loading:false,error:''});
-  // Bumped by the DataComponent retry affordance: re-runs the load effect for the CURRENT key
+  // Retry reruns the load effect for the current key without changing basket or range inputs.
   // without touching basket/range/family inputs, so a failed selection is recoverable in place.
   const [retryToken,setRetryToken]=useState(0);
   const [width,setWidth]=useState(960);
@@ -115,7 +119,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
   const marketPlotRef=useRef(null), volumeScrollRef=useRef(null);
   const bondShapes=useRef(new Map()), bondShapeCounts=useRef(new Map());
   const [guideBox,setGuideBox]=useState(null);
-  const members=useMemo(()=>ids.map(id=>adapter.catalog.find(x=>x.id===id)).filter(Boolean),[ids,adapter]);
+  const members=useMemo(()=>ids.map(id=>selectedMap.get(id)).filter(Boolean),[ids,selectedMap]);
   for(const item of members) {
     if(!colors.current.has(item.id)) colors.current.set(item.id,colorAt(colors.current.size));
     const issuer=item.issuer||'基准曲线';
@@ -161,7 +165,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     colorMode==='issuer'&&item.kind!=='curve'?(issuerColors.current.get(item.issuer)??colors.current.get(item.id)):colors.current.get(item.id)])),[members,colorMode]);
   const marketShapes=colorMode==='issuer'?bondShapes.current:issuerShapes.current;
   const marketDashes=colorMode==='issuer'?solidDashes:issuerDashes.current;
-  const requestedIds=adapter.lazyDetails?visible.map(item=>item.id):ids;
+  const requestedIds=visible.map(item=>item.id);
   const selected=requestedIds.join('|');
   const rangeValid=Boolean(start&&end&&start<=end&&start>=first&&end<=last);
   const periodIds=visible.filter(item=>item.kind!=='curve').map(item=>item.id);
@@ -171,11 +175,11 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     if(!active||!periodApplied||volume.metric==='relative'||!periodIds.length)return;
     let live=true; const controller=new AbortController();
     setPeriodData({key:'',data:EMPTY,error:''});
-    adapter.loadSelection({ids:periodIds,start:first,end:last,warmupDays:0,details:false,signal:controller.signal}).then(data=>{if(live)setPeriodData({key:periodKey,data:{...data,quantities:(data.quantities||[]).filter(row=>row.date>=start&&row.date<=end)},error:''})}).catch(()=>{if(live)setPeriodData({key:periodKey,data:EMPTY,error:'周期量能读取失败，请重新应用重试。'})});
+    adapter.getSelection({ids:periodIds,start:first,end:last,warmupDays:0,details:false,signal:controller.signal}).then(data=>{if(live)setPeriodData({key:periodKey,data:{...data,quantities:(data.quantities||[]).filter(row=>row.date>=start&&row.date<=end)},error:''})}).catch(()=>{if(live)setPeriodData({key:periodKey,data:EMPTY,error:'周期量能读取失败，请重新应用重试。'})});
     return ()=>{live=false;controller.abort()};
   },[adapter,active,periodKey,periodApplied,volume.metric]);
   const benchmark=market.metric==='spread'?market.family||undefined:undefined;
-  const details=adapter.lazyDetails&&(detailOpen||market.showTrades&&(market.mode!=='median'||market.metric==='spread'));
+  const details=market.showTrades&&(market.mode!=='median'||market.metric==='spread');
   const baseKey=JSON.stringify([selected,start,end,market.maxGap,volume.window,rangeValid,details]);
   const key=JSON.stringify([baseKey,benchmark]);
   useEffect(()=>{
@@ -205,7 +209,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     // result.family records the family the served data belongs to (quiet keeps the previous
     // family until the swap lands), mirroring the result.source gating pattern.
     setResult(prev=>({key,source:adapter,family:quiet?prev.family:benchmark,data:quiet?prev.data:EMPTY,loading:!quiet,error:''}));
-    adapter.loadSelection({ids:requestedIds,start,end,warmupDays:Math.max(120,volume.window*3,market.maxGap*2),family:benchmark,details,signal:controller.signal}).then(data=>{
+    adapter.getSelection({ids:requestedIds,start,end,warmupDays:Math.max(120,volume.window*3,market.maxGap*2),family:benchmark,details,signal:controller.signal}).then(data=>{
       if(live){loadedRef.current.complete=true;setResult({key,source:adapter,family:benchmark,data,loading:false,error:''});}
     }).catch(()=>{
       if(live)setResult({key,source:adapter,family:benchmark,data:EMPTY,loading:false,error:'数据读取失败，请重新选择或调整日期后重试。'});
@@ -245,7 +249,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     :hold&&!spreadStale?{key:result.key,source:adapter,data:result.data,loading:false,error:''}
     :{data:EMPTY,loading:active&&rangeValid&&requestedIds.length>0,error:''};
   const series=useMemo(()=>marketSeries(current.data,visible,market,start,end),[current.data,visible,market,start,end]);
-  // Re-bind the width observer on what actually controls the DataComponent subtree swap
+  // Re-bind the width observer when the loading/error subtree changes
   // (current.loading/current.error — result.loading stays false across a spreadStale skeleton,
   // which would leave the observer attached to unmounted nodes). Kept after `current` with an
   // unconditional body so hook order stays stable across renders.
@@ -275,7 +279,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
   },[current.data,visible,volume,start,end,scale,periodApplied,periodData,periodResult]);
   const volumeMode=volume.stacked?'issuer':'bond';
   const order=volumeOrder[volumeMode];
-  const orderedLanes=[...lanes].sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?999999:ai)-(bi<0?999999:bi)});
+  const orderedLanes=useMemo(()=>[...lanes].sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?999999:ai)-(bi<0?999999:bi)}),[lanes,order]);
   const reorderVolume=(from,to)=>setVolumeOrder(prev=>{
     const next=[...prev[volumeMode]],a=next.indexOf(from),b=next.indexOf(to);
     if(a<0||b<0||a===b)return prev;
@@ -312,7 +316,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     const observer=new ResizeObserver(measureGuide);
     for(const node of nodes) observer.observe(node);
     return ()=>observer.disconnect();
-    // Re-bind only when the DataComponent may have swapped its subtree for a loading skeleton
+    // Re-bind only when loading/error state swaps the plot subtree.
     // (remounting the plot svgs) — hover/pin churn must not tear the observer down. The swap is
     // driven by current.loading/current.error (result.loading stays false across a spreadStale
     // skeleton), so a spread-mode family flight re-binds the observer to the fresh nodes.
@@ -339,30 +343,19 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     )&&((market.interpolate||volume.ma5||volume.ma10||volume.metric==='relative')||row.日期>=start&&row.日期<=end));
   },[visible,market.family,market.interpolate,volume.metric,volume.ma5,volume.ma10,start,end]);
   const sourceRows=useMemo(()=>filterSources(current.data.sourceRows),[filterSources,current.data]);
-  async function openComponent(type,component) {
-    if(type!=='source'||!adapter.lazyDetails||details&&!current.loading&&!current.error||!requestedIds.length) {
-      componentActions?.onOpen(type,component);
-      return;
-    }
+  async function openSource() {
+    if(details&&!current.loading&&!current.error||!requestedIds.length){setSourceDrawer({open:true,rows:sourceRows});return;}
     sourceRequest.current?.abort();
-    const controller=new AbortController();
-    sourceRequest.current=controller;
-    setSourceStatus('正在加载来源明细…');
+    const controller=new AbortController();sourceRequest.current=controller;setSourceStatus('正在加载来源明细…');
     try {
-      const data=await adapter.loadSelection({ids:requestedIds,start,end,
-        warmupDays:Math.max(120,volume.window*3,market.maxGap*2),family:benchmark,details:true,signal:controller.signal});
-      if(!controller.signal.aborted) {
-        setSourceStatus('');
-        componentActions?.onOpen(type,{...component,sourceRows:filterSources(data.sourceRows)});
-      }
-    } catch {
-      if(!controller.signal.aborted) setSourceStatus('来源明细加载失败，请重试。');
-    }
+      const data=await adapter.getSelection({ids:requestedIds,start,end,warmupDays:Math.max(120,volume.window*3,market.maxGap*2),family:benchmark,details:true,signal:controller.signal});
+      if(!controller.signal.aborted){setSourceStatus('');setSourceDrawer({open:true,rows:filterSources(data.sourceRows)});}
+    } catch {if(!controller.signal.aborted)setSourceStatus('来源明细加载失败，请重试。');}
   }
-  const detailRows=useMemo(()=>detailOpen?tradeDetailRows(current.data.observations,visible,start,end):[],[current.data,detailOpen,visible,start,end]);
   const benchmarkRows=useMemo(()=>market.metric==='spread'&&pricePinDate&&!current.loading?
     rulerAuditRows(current.data,visible,market,pricePinDate):[],[market,pricePinDate,current.data,current.loading,visible]);
   return <article className="bond-observatory">
+    <CoverageBanner alerts={current.data.coverageAlerts}/>
     <ObservationRange label="行情观察期" value={{start,end}} bounds={{first,last}}
       onChange={value=>{resetTenor(value.start);onRange(value)}} onUseDefault={onUseDefault?()=>{resetTenor(defaultStart);onUseDefault()}:undefined}>
       <label>剩余期限基准日<input aria-label="剩余期限基准日" type="text" inputMode="numeric" size="10" maxLength="10" value={tenorDraft} onChange={e=>setTenorDraft(e.target.value)} onBlur={applyTenor} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyTenor()}}}/></label>{tenorError&&<small role="alert">{tenorError}</small>}
@@ -370,15 +363,14 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
     <div role="group" className="bo-controls" aria-label="行情比较篮">{members.map(item=><label key={item.id}><input type="checkbox" checked={!hidden.has(item.id)} onChange={()=>onToggle(item.id)}/>{item.name} · {item.code}</label>)}</div>
     {members.length>0&&!visible.length&&<p data-empty="market-visible">当前未勾选比较对象。</p>}
     {!members.length&&<p data-empty="market">比较篮为空：请到公共配置的选券筛选中加入债券，再回到本页查看行情。</p>}
-    <DataComponent variant="plain" id="observatory-workspace" queryId="observatoryEvidence" kind="table" title="成交与估值走势"
-      sourceRows={sourceRows} displayRows={displayRows} loading={current.loading} loadingError={current.error||undefined}
-      onOpen={openComponent} onRetry={()=>setRetryToken(t=>t+1)}>
+    <ObservatoryFrame loading={current.loading} error={current.error||undefined}
+      onOpenSource={openSource} sourceStatus={sourceStatus} onRetry={()=>setRetryToken(t=>t+1)}>
       <div ref={plotRef} data-reviewed-rows>
     <div className="bo-chart-grid">
       <section className="bo-settings"><h3>行情设置</h3>
         <Select aria="行情指标" label="指标" value={market.metric} onChange={value=>marketSet('metric',value)} options={[['price','净价'],['yield','收益率'],['spread','共同基准利差']]}/>
-        <Select aria="共同基准" label="共同基准" value={market.family} onChange={value=>marketSet('family',value)} options={adapter.families.map(f=>[f,f])}/>
-        {market.family&&adapter.curveCoverage?.[market.family]&&<p className="bo-small">曲线截至 {adapter.curveCoverage[market.family]}</p>}
+        <Select aria="共同基准" label="共同基准" value={market.family} onChange={value=>marketSet('family',value)} options={meta.curveFamilies.map(f=>[f,f])}/>
+        {market.family&&meta.curveCoverage?.[market.family]&&<p className="bo-small">曲线截至 {meta.curveCoverage[market.family]}</p>}
         {market.metric==='spread'&&<p className="bo-small">利差使用同日基准及来源期限；日期推算期限会标明。</p>}
         <div className="bo-mode" role="group" aria-label="成交图形">
           {[['scatter','散点'],['box','箱线'],['median','中位数']].map(([mode,label])=>
@@ -392,7 +384,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
         {market.interpolate&&<p className="bo-small">同口径成交中位数连线。历史条款待核时显示参考线，遇到条款变更或超出最大缺口时断开。</p>}
         <button type="button" disabled={current.loading||!!current.error||!rangeValid||!visible.length} onClick={()=>exportPlots(plotRef.current,date?{date,x:scale.x(date)}:null)}>导出 SVG</button>
         <button type="button" disabled={!displayRows.length||current.loading||!!current.error} onClick={()=>exportRows(displayRows)}>导出图中数据 CSV</button>
-        {adapter.lazyDetails&&<button type="button" aria-expanded={detailOpen} onClick={()=>setDetailOpen(open=>!open)}>{detailOpen?'收起逐笔明细':'查看逐笔明细'}</button>}
+        <button type="button" aria-expanded={detailOpen} onClick={()=>setDetailOpen(open=>!open)}>{detailOpen?'收起逐笔明细':'查看逐笔明细'}</button>
         {sourceStatus&&<p role="status">{sourceStatus}</p>}
       </section>
       <section className="bo-chart" ref={marketRef}><Legend colorMode={colorMode} onColorMode={setColorMode} onHoverBond={setHoverBond} onFocusBond={setFocusedBond} groups={legendCards} colors={marketColors} dashes={marketDashes} date={legendTenorDate} series={series} activeGroup={activeGroup} onHoverGroup={setHoverIssuer} onToggleGroup={toggleIssuer} shapes={marketShapes} mode={legendMode} onMode={value=>{setLegendMode(value);setHoverIssuer(null);setLockedIssuer(null);setHoverBond(null);setFocusedBond(null)}} definitions={legendDefinitions} onDefinitions={setLegendDefinitions} issuers={issuers}
@@ -400,7 +392,7 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
         <MarketPane series={series} scale={scale} date={pricePinDate} colors={marketColors} dashes={marketDashes} members={visible} mode={market.mode} unit={priceUnit(market.metric)} onPin={setPricePinDate} onPointDate={tenorBasis==='dynamic'?setPriceHoverDate:undefined} activeIds={activeIds} shapes={marketShapes} colorMode={colorMode} metricName={metricLabels[market.metric]} plotRef={marketPlotRef} fixedTenorDate={tenorBasis==='fixed'?tenorDate:null}/>
         {volumeOpen&&date&&guideBox&&<svg data-guide="volume-date" data-date={date} aria-hidden="true" className="bo-guide-overlay"
           style={{position:'absolute',left:guideBox.left,top:guideBox.top,width:guideBox.width,height:guideBox.height,pointerEvents:'none',zIndex:2}}>
-          <line x1={guideX} x2={guideX} y1="0" y2={guideBox.height} stroke="#87909a" strokeWidth=".8" strokeDasharray="3 4" opacity=".5"/>
+          <line x1={guideX} x2={guideX} y1="0" y2={guideBox.height} stroke="var(--chart-guide)" strokeWidth=".8" strokeDasharray="3 4" opacity=".5"/>
         </svg>}
       </section>
       <section className="bo-volume-toggle"><button type="button" aria-expanded={volumeOpen} onClick={()=>setVolumeOpen(open=>!open)}>{volumeOpen?'折叠量能':'展开量能'}</button></section>
@@ -441,9 +433,10 @@ export default function Observatory({adapter,shared,active,onRange,onUseDefault,
           <td>{Number.isFinite(cell.value)?cell.value.toFixed(4)+' BP'+(cell.status==='estimated'?' · 估算':''):'缺失'}</td>
         </tr>))}</tbody></table></div></details>}
     </section>}
-    {detailOpen&&<TradeDetails rows={detailRows} onExport={exportRows}/>}
+    {detailOpen&&<PaginatedTradeDetails adapter={adapter} members={visible} start={start} end={end} onExport={exportRows}/>}
       </div>
-    </DataComponent>
-    <ComparePanel adapter={adapter} members={members} active={active} interpolate={market.interpolate} maxGap={market.maxGap}/>
+    </ObservatoryFrame>
+    <SourceDrawer open={sourceDrawer.open} rows={sourceDrawer.rows} onClose={()=>setSourceDrawer(previous=>({...previous,open:false}))}/>
+    <ComparePanel adapter={adapter} members={members} active={active} interpolate={market.interpolate} maxGap={market.maxGap} defaultDate={axisEnd}/>
   </article>;
 }

@@ -23,7 +23,7 @@ function Axis({scale,height}) {
 }
 export function DateGuide({scale,date,height}) {
   return date&&scale.has(date)?<line x1={scale.x(date)} x2={scale.x(date)} y1="0" y2={height-20}
-    stroke="#87909a" strokeWidth=".8" strokeDasharray="3 4" opacity=".5" pointerEvents="none"/>:null;
+    stroke="var(--chart-guide)" strokeWidth=".8" strokeDasharray="3 4" opacity=".5" pointerEvents="none"/>:null;
 }
 export function provenanceSummary(refs,label) {
   if(!refs?.length) return '';
@@ -197,7 +197,7 @@ export function VolumePane({lanes,scale,colors,onHover,onPin,onLeave,onScroll,un
             if(!finite(part.value)) return null;
             const previous=total; total+=part.value;
             return <rect key={row.date+'-'+i} x={scale.x(row.date)-barWidth/2} y={part.value===0?base-1:y(total)} width={barWidth}
-              height={part.value===0?1:Math.max(.5,y(previous)-y(total))} fill={colors.get(part.id)||'#436a87'}
+              height={part.value===0?1:Math.max(.5,y(previous)-y(total))} fill={colors.get(part.id)||'var(--chart-1)'}
               tabIndex={0} role="button" aria-label={lane.label+' '+row.date+' '+formatVolume(row.value,unit)+' '+unit} onFocus={()=>onHover(row.date)} onBlur={onLeave} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onPin(row.date)}}} onClick={event=>{event.stopPropagation();onPin(row.date)}}><title>{row.start?`${row.start} 至 ${row.end} · 绘图日 ${row.date} · ${row.tradingDays} 个交易日${part.validDays!=null?` · 有效 ${part.validDays}/${part.totalDays} 天`:''}${row.truncated?' · 边界截短':''}${row.partial?' · 部分覆盖':''}`:row.date}</title></rect>;
           });
         })}
@@ -210,7 +210,7 @@ export function VolumePane({lanes,scale,colors,onHover,onPin,onLeave,onScroll,un
           }).join(' ');
           if(!d.trim()) return null;
           return <g key={field}>
-            <path d={d} fill="none" stroke={i?'#ad620d':'#436a87'} strokeWidth="1.4"/>
+            <path d={d} fill="none" stroke={i?'var(--chart-2)':'var(--chart-1)'} strokeWidth="1.4"/>
             <path d={d} fill="none" stroke="transparent" strokeWidth="8" onClick={event=>{
               const plot=event.currentTarget.ownerSVGElement;
               const box=plot.getBoundingClientRect();

@@ -21,7 +21,7 @@ export function comparisonValues(data,bonds,date,{interpolate=false,maxGap=30}={
     if(r.kind==='valuation') return [{provider:r.basis?.startsWith('DM')?'DM 中债估值':r.basis?.startsWith('Wind')?'Wind 中债估值':r.basis||'独立估值'}];
     return metric==='price'&&r.source?.net_price?[r.source.net_price]:r.sourceRefs?.length?r.sourceRefs:r.source?[r.source]:[];
    });
-   if(records.length) return {value:dailyMedian(records.map(r=>r[field])),unit,basis:metric==='yield'?basis:null,status:'observed',count:records.length,sourceRefs:refs(records),anchors:[],reason:null};
+   if(records.length) return {value:dailyMedian(records.map(r=>r[field])),unit,basis:metric==='yield'?basis:null,status:'observed',count:records.reduce((sum,row)=>sum+(row.tradeCount||1),0),sourceRefs:refs(records),anchors:[],reason:null};
    if(kind==='trade'&&interpolate&&(metric==='price'||basis)) {
     // All channels contribute to the same daily median before interpolation.
     const normalized=eligible.map(r=>({...r,basis:'比较成交'}));

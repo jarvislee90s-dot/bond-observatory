@@ -18,11 +18,12 @@ function Difference({a,b}) {
  return <div className="bo-compare-cell"><span tabIndex="0" aria-label={title} title={title}>{d.missing?`缺 ${d.missing}`:`${number(d.value)} ${d.unit}${d.estimated?' · 估算':''}`}</span>
    <details><summary>取值明细</summary><table><tbody><tr><th>A</th><td>{describe(a)}</td></tr><tr><th>B</th><td>{describe(b)}</td></tr></tbody></table></details></div>;
 }
-export default function ComparePanel({adapter,members,active,interpolate,maxGap}) {
+export default function ComparePanel({adapter,members,active,interpolate,maxGap,defaultDate}){
  const bonds=useMemo(()=>members.filter(x=>x.kind!=='curve'),[members]);
- const [open,setOpen]=useState(true),[date,setDate]=useState(adapter.preview?'2020-11-11':'2025-05-30');
+ const [open,setOpen]=useState(true),[date,setDate]=useState(defaultDate||'');
  const controlsId=useId(),resultId=useId();
  const [draft,setDraft]=useState(date);
+ useEffect(()=>{if(!date&&defaultDate){setDate(defaultDate);setDraft(defaultDate)}},[defaultDate,date]);
  const [a,setA]=useState(''),[selected,setSelected]=useState([]),[result,setResult]=useState(null);
  const [metric,setMetric]=useState('price'),[left,setLeft]=useState(''),[right,setRight]=useState('');
  const [advancedOpen,setAdvancedOpen]=useState(false);
@@ -37,7 +38,7 @@ export default function ComparePanel({adapter,members,active,interpolate,maxGap}
  useEffect(()=>{
   if(!active||!open||!date||!ids.length)return;
   const controller=new AbortController();let live=true;
-  adapter.loadSelection({ids,start:date,end:date,warmupDays:interpolate?Math.max(120,(maxGap||30)*2):0,details:true,signal:controller.signal})
+  adapter.getSelection({ids,start:date,end:date,warmupDays:interpolate?Math.max(120,(maxGap||30)*2):0,details:false,signal:controller.signal})
    .then(data=>{if(live)setResult({key:requestKey,adapter,data})})
    .catch(()=>{if(live)setResult({key:requestKey,adapter,error:'比较数据读取失败'})});
   return ()=>{live=false;controller.abort()};
