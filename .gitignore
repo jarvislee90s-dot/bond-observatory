@@ -28,3 +28,15 @@ reports/
 /.local-backup/
 /site/app/src/content/shared/observatory/preview.json
 /清单/目录清理清单.md
+.tmp/
+*stress*.sqlite*
+site/app/node_modules/
+site/app/dist-local/
+site/app/dist-cloud/
+site/app/playwright-report/
+site/app/test-results/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+build/
+.pyinstaller/
