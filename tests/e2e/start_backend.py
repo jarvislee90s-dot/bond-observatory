@@ -39,8 +39,70 @@ def make_fixtures():
         connection.execute("INSERT INTO dm_valuations VALUES(?,?,?,?,?,?,?,?,?,?)", row)
 
 
+def verify_fixtures():
+    # End-to-end fixtures must carry the exact samples the specs assert on;
+    # check the produced packages themselves so a silent export drift fails
+    # fast instead of passing on an empty/stale screen. The bundled golden
+    # fixture is only ever opened read-only.
+    blocked = TMP / "e2e-blocked.sqlite"
+    conn = sqlite3.connect(f"file:{blocked}?mode=ro", uri=True)
+    assert conn.execute("SELECT bond_code FROM bonds").fetchall() == [("E2E900001.SZ",)]
+    for table in ("dm_valuations", "dm_trades", "wind_interbank_daily", "dm_exchange_daily", "historical_outstanding"):
+        assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
+    conn.close()
+
+    conflict = TMP / "e2e-conflicts.sqlite"
+    golden_uri = f"file:{GOLDEN.resolve()}?mode=ro"
+    probe = sqlite3.connect(f"file:{conflict}?mode=ro", uri=True)
+    probe.execute(f"ATTACH DATABASE '{golden_uri}' AS golden")
+    total = probe.execute(
+        "SELECT count(*) FROM dm_valuations WHERE bond_code='102682614.IB'").fetchone()[0]
+    golden_total = probe.execute(
+        "SELECT count(*) FROM golden.dm_valuations WHERE bond_code='102682614.IB'").fetchone()[0]
+    # Export carries the bond's full source rows, then exactly 68 mutated
+    # prices plus exactly 1 appended row (2027-03-01).
+    assert total == golden_total + 1, (total, golden_total)
+    mutated = probe.execute(
+        "SELECT count(*) FROM dm_valuations c "
+        "JOIN golden.dm_valuations g ON g.bond_code=c.bond_code AND g.trade_date=c.trade_date "
+        "WHERE c.bond_code='102682614.IB' AND abs(c.clean_price - ((g.clean_price IS NULL) * 0 + coalesce(g.clean_price, 99) + 0.01)) < 1e-9 "
+        "AND abs(coalesce(c.clean_price, -1) - coalesce(g.clean_price, -2)) > 1e-9"
+    ).fetchone()[0]
+    unchanged_joined = probe.execute(
+        "SELECT count(*) FROM dm_valuations c "
+        "JOIN golden.dm_valuations g ON g.bond_code=c.bond_code AND g.trade_date=c.trade_date "
+        "WHERE c.bond_code='102682614.IB'"
+    ).fetchone()[0]
+    assert unchanged_joined == golden_total, (unchanged_joined, golden_total)
+    assert mutated == 68, mutated
+    appended = probe.execute(
+        "SELECT count(*) FROM dm_valuations c LEFT JOIN golden.dm_valuations g "
+        "ON g.bond_code=c.bond_code AND g.trade_date=c.trade_date "
+        "WHERE c.bond_code='102682614.IB' AND g.bond_code IS NULL"
+    ).fetchone()[0]
+    assert appended == 1, appended
+    assert probe.execute(
+        "SELECT count(*) FROM dm_valuations WHERE bond_code='102682614.IB' AND trade_date='2027-03-01'"
+    ).fetchone()[0] == 1
+    probe.close()
+
+    golden = sqlite3.connect(golden_uri, uri=True)
+    assert golden.execute("SELECT count(*) FROM dm_valuations WHERE bond_code='232680045.IB'").fetchone()[0] == 27
+    rows = golden.execute(
+        "SELECT trade_date FROM wind_interbank_daily WHERE bond_code='232680045.IB' AND fetch_status='NO_TRADE' ORDER BY trade_date"
+    ).fetchall()
+    assert [r[0] for r in rows] == ["2026-01-04", "2026-01-05", "2026-01-06"]
+    # Exercise-balance sample used by backend/E2E assertions.
+    assert golden.execute("SELECT count(*) FROM bonds WHERE bond_code='149358.SZ'").fetchone()[0] == 1
+    assert golden.execute(
+        "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code='149358.SZ' AND trade_date='2026-11-26'"
+    ).fetchone()[0] == 6.67661
+    golden.close()
+
+
 if __name__ == "__main__":
     make_fixtures()
+    verify_fixtures()
     stress = os.environ.get("BOND_OBS_E2E_STRESS_DB")
     if stress:
         shutil.copy2(stress, TMP / "e2e-data" / "observatory_v2.sqlite")
