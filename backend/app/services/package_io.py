@@ -547,8 +547,7 @@ def _analyze(local: sqlite3.Connection, incoming: sqlite3.Connection, restore_ba
     package_mode = metadata.get("package_mode", "selection")
     missing_tables = _package_missing_tables(incoming, metadata)
     missing_set = set(missing_tables)
-    if restore_backup:
-        _assert_restore_backup(local, incoming)
+    # _new_bond_decision performs the restore_backup assertion (single source of truth).
     _validate_incoming_rows(incoming, missing_set)
     local_codes = {row[0] for row in local.execute("SELECT bond_code FROM bonds")}
     package_bonds: dict[str, sqlite3.Row] = {}
