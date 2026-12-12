@@ -238,29 +238,27 @@ def _validate_sqlite_package(path: Path) -> sqlite3.Connection:
         raise PackageError("Invalid or corrupt SQLite package") from exc
 
 
-def _package_missing_tables(connection: sqlite3.Connection, metadata: dict) -> list[str]:
-    """Business tables the package intentionally did not carry.
+def _table_present(connection: sqlite3.Connection, table: str) -> bool:
+    row = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return row is not None
 
-    Normalized workbooks always have the full schema in their temporary
-    database, so the sheet set is recorded in ``schema_meta.missing_tables``.
-    Native SQLite packages are inspected directly.
+
+def _present_tables(connection: sqlite3.Connection) -> list[str]:
+    """Business tables actually present, in canonical processing order.
+
+    Preview, row validation and commit all use this one derived set so a
+    table can never be invisible to preview yet written by commit.
     """
-    stored = metadata.get("missing_tables")
-    if stored:
-        try:
-            document = json.loads(stored)
-        except (TypeError, ValueError):
-            document = None
-        if isinstance(document, list):
-            return [table for table in document if table in BUSINESS_TABLES]
-    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    return [table for table in BUSINESS_TABLES if table not in tables]
+    return [table for table in TABLE_ORDER if _table_present(connection, table)]
 
 
-def _validate_incoming_rows(connection: sqlite3.Connection, missing_tables: set[str]) -> None:
+def _validate_incoming_rows(connection: sqlite3.Connection, present_tables: list[str]) -> None:
     """Reject malformed rows before any write instead of masking them later."""
+    allowed = set(present_tables)
     for table in BUSINESS_TABLES:
-        if table in missing_tables:
+        if table not in allowed:
             continue
         required = REQUIRED_FIELDS.get(table, ())
         for index, row in enumerate(connection.execute(f"SELECT * FROM {table}"), start=1):
@@ -383,6 +381,14 @@ def _normalize_xlsx(path: Path, output: Path) -> None:
             if pending:
                 destination.executemany(insert, pending)
         missing_tables = [table for table in BUSINESS_TABLES if table not in names]
+        destination.commit()
+        # Physically drop tables whose sheets were absent so the package's
+        # real schema (not schema_meta) reports them as missing to preview and
+        # commit alike. FK enforcement is disabled for the drops; the rows are
+        # already written and the package is reopened read-only later.
+        destination.execute("PRAGMA foreign_keys=OFF")
+        for table in missing_tables:
+            destination.execute(f'DROP TABLE "{table}"')
         destination.execute("DELETE FROM schema_meta WHERE key='missing_tables'")
         destination.execute(
             "INSERT INTO schema_meta(key,value,updated_at) VALUES('missing_tables',?,?)",
@@ -432,7 +438,7 @@ def _batches(connection: sqlite3.Connection, table: str, size: int = LOOKUP_BATC
         yield batch
 
 
-def _appendable_dm_codes(local: sqlite3.Connection, incoming: sqlite3.Connection, candidates: set[str], missing_tables: set[str]) -> set[str]:
+def _appendable_dm_codes(local: sqlite3.Connection, incoming: sqlite3.Connection, candidates: set[str]) -> set[str]:
     """Bond codes that would receive at least one brand-new DM row.
 
     ``dm_trades.dedup_hash`` is a global primary key: a trade row attached to a
@@ -446,7 +452,7 @@ def _appendable_dm_codes(local: sqlite3.Connection, incoming: sqlite3.Connection
     for table in ("dm_valuations", "dm_trades"):
         if not pending:
             break
-        if table in missing_tables:
+        if not _table_present(incoming, table):
             continue
         keys = PRIMARY_KEYS[table]
         for batch in _batches(incoming, table):
@@ -503,8 +509,6 @@ def _new_bond_decision(local: sqlite3.Connection, incoming: sqlite3.Connection, 
     ``(allowed_new_codes, blocked_reasons_by_code)``; existing codes are
     treated as allowed by callers.
     """
-    metadata = {row[0]: row[1] for row in incoming.execute("SELECT key,value FROM schema_meta")}
-    missing_set = set(_package_missing_tables(incoming, metadata))
     local_codes = {row[0] for row in local.execute("SELECT bond_code FROM bonds")}
     package_bonds: dict[str, sqlite3.Row] = {}
     for row in incoming.execute("SELECT bond_code,short_name,issuer,market FROM bonds"):
@@ -515,7 +519,7 @@ def _new_bond_decision(local: sqlite3.Connection, incoming: sqlite3.Connection, 
         return {code for code in package_bonds if code not in local_codes}, {}
     dm_counts: Counter = Counter()
     for table in ("dm_valuations", "dm_trades"):
-        if table in missing_set:
+        if not _table_present(incoming, table):
             continue
         for code, count in incoming.execute(f"SELECT bond_code,count(*) FROM {table} GROUP BY bond_code"):
             if code:
@@ -536,7 +540,7 @@ def _new_bond_decision(local: sqlite3.Connection, incoming: sqlite3.Connection, 
             blocked[code] = "；".join(missing)
         else:
             candidates.add(code)
-    with_dm = _appendable_dm_codes(local, incoming, candidates, missing_set)
+    with_dm = _appendable_dm_codes(local, incoming, candidates)
     for code in candidates - with_dm:
         blocked[code] = "DM 估值或逐笔的主键全部与本地已有记录冲突（dedup_hash 全局唯一），导入后将没有 DM 数据"
     return with_dm, blocked
@@ -545,10 +549,10 @@ def _new_bond_decision(local: sqlite3.Connection, incoming: sqlite3.Connection, 
 def _analyze(local: sqlite3.Connection, incoming: sqlite3.Connection, restore_backup: bool = False) -> dict:
     metadata = {row[0]: row[1] for row in incoming.execute("SELECT key,value FROM schema_meta")}
     package_mode = metadata.get("package_mode", "selection")
-    missing_tables = _package_missing_tables(incoming, metadata)
-    missing_set = set(missing_tables)
+    present_tables = _present_tables(incoming)
+    missing_tables = [table for table in BUSINESS_TABLES if table not in present_tables]
     # _new_bond_decision performs the restore_backup assertion (single source of truth).
-    _validate_incoming_rows(incoming, missing_set)
+    _validate_incoming_rows(incoming, present_tables)
     local_codes = {row[0] for row in local.execute("SELECT bond_code FROM bonds")}
     package_bonds: dict[str, sqlite3.Row] = {}
     for row in incoming.execute("SELECT bond_code,short_name,issuer,market FROM bonds"):
@@ -563,9 +567,7 @@ def _analyze(local: sqlite3.Connection, incoming: sqlite3.Connection, restore_ba
     allowed = (set(package_bonds) | local_codes) - blocked_codes
     appendable_by_table = {table: 0 for table in BUSINESS_TABLES}
     conflicts: list[dict] = []
-    for table in TABLE_ORDER:
-        if table in missing_set:
-            continue
+    for table in present_tables:
         local_columns = _columns(local, table)
         if not local_columns:
             continue
@@ -751,14 +753,16 @@ def commit_package(db_path: Path, preview_token: str) -> dict:
     try:
         local.execute("PRAGMA foreign_keys=ON")
         local.execute("BEGIN IMMEDIATE")
-        incoming_metadata = {row[0]: row[1] for row in incoming.execute("SELECT key,value FROM schema_meta")}
-        _validate_incoming_rows(incoming, set(_package_missing_tables(incoming, incoming_metadata)))
+        # Use the package's actual schema for both validation and the write
+        # loop, exactly as preview does; schema_meta is never consulted.
+        present_tables = _present_tables(incoming)
+        _validate_incoming_rows(incoming, present_tables)
         preview_blocked = set(metadata.get("blocked_bond_codes") or [])
         allowed_new, blocked = _commit_decision(local, incoming, restore_backup, preview_blocked)
         allowed = {row[0] for row in local.execute("SELECT bond_code FROM bonds")} | allowed_new
         local_codes = {row[0] for row in local.execute("SELECT bond_code FROM bonds")}
         package_bonds = {row[0] for row in incoming.execute("SELECT bond_code FROM bonds")}
-        for table in TABLE_ORDER:
+        for table in present_tables:
             columns = _columns(incoming, table)
             if not columns:
                 continue
