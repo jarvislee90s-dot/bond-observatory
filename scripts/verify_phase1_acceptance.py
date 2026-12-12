@@ -67,7 +67,10 @@ def git(*arguments: str) -> str:
 
 def resolve_baseline(value: str) -> str:
     try:
-        resolved = git("rev-parse", "--verify", f"{value}^{{commit}}")
+        resolved = subprocess.check_output(
+            ["git", "--no-pager", "rev-parse", "--verify", f"{value}^{{commit}}"],
+            cwd=ROOT, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
     except subprocess.CalledProcessError as exc:
         raise AssertionError(f"Baseline revision is not available in this worktree: {value}") from exc
     if not re.fullmatch(r"[0-9a-f]{40,64}", resolved):
