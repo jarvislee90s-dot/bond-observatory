@@ -44,7 +44,7 @@ def export(payload: ExportRequest, request: Request):
 
 
 @router.post("/preview")
-async def preview(request: Request, file: UploadFile = File(...)):
+async def preview(request: Request, file: UploadFile = File(...), restore_backup: bool = False):
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in (".sqlite", ".xlsx"):
         raise HTTPException(400, "Only .sqlite and .xlsx packages are supported")
@@ -57,7 +57,10 @@ async def preview(request: Request, file: UploadFile = File(...)):
                 if stream.tell() + len(chunk) > SIZE_LIMITS[fmt]:
                     raise PackageTooLargeError(f"{fmt} package exceeds its size limit")
                 stream.write(chunk)
-        result = preview_package(request.app.state.db_path, upload, fmt)
+        # ``restore_backup`` must be passed explicitly (query parameter); it is
+        # only for restoring the built-in golden sample into an empty database
+        # and is never inferred from the package contents.
+        result = preview_package(request.app.state.db_path, upload, fmt, restore_backup=restore_backup)
         return result
     except PackageTooLargeError as exc:
         raise HTTPException(413, str(exc)) from exc
