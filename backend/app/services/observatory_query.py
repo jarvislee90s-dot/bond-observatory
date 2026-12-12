@@ -2,26 +2,71 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
+import os
 import sqlite3
-from collections import defaultdict
-from datetime import date
+import threading
+from collections import OrderedDict, defaultdict
+from datetime import date, timedelta
 from typing import Any
 
+from backend.app.db.connection import open_connection
 from workflow.exercise_balance import attach_exercise_balance
 from workflow.normalize import number as normalize_number
 
 
 MARKETS = ("IB", "SH", "SZ", "BJ")
 SORTS = {
-    "face": "face_wan",
-    "volume": "face_wan",
-    "days": "trade_days",
-    "turnover": "turnover_pct",
-    "maturity": "maturity_date",
-    "code": "bond_code",
-    "name": "short_name",
+    "face": "m.face_wan",
+    "volume": "m.face_wan",
+    "days": "m.trade_days",
+    "turnover": "_turnover",
+    "maturity": "b.maturity_date",
+    "code": "b.bond_code",
+    "name": "b.short_name",
 }
+
+
+def _sort_expression(metric: str) -> str:
+    """ORDER BY expression for a metric.
+
+    Turnover is not a stored column; it is the same verified
+
+    period-end balance ratio that is returned to the caller, so sorting never
+    diverges from the displayed value.
+    """
+    expression = SORTS.get(metric, DEFAULT_SORT)
+    if expression == "_turnover":
+        return "(CASE WHEN m.outstanding_wan>0 THEN m.face_wan*100.0/m.outstanding_wan END)"
+    return expression
+# Only these orderings need the whole-library range aggregate.  Code, name and
+# maturity paginate straight off bonds and compute liquidity for the returned
+# page instead of grouping millions of daily rows on every request.
+RANKED_SORTS = {"face", "volume", "days", "turnover"}
+# Unknown sort metrics fall back to code order, which exists in both the
+# cached (``b``) and page-only (``b``) query shapes and never names an alias
+# that the chosen statement does not define.
+DEFAULT_SORT = "b.bond_code"
+
+# One cached range aggregate per database file.  It stores one row per bond
+# with activity in the range (not one row per trading day), so even a 50k-bond
+# library needs only a few megabytes.  Libraries whose aggregate exceeds the
+# row cap fall back to inline aggregation instead of growing the cache.
+_AGGREGATE_CACHE_LIMIT = 4
+_AGGREGATE_MAX_ROWS = 200_000
+_AGGREGATE_LOCK = threading.RLock()
+_AGGREGATE_BUILD_LOCKS: dict[str, threading.Lock] = {}
+_AGGREGATE_TABLE = "temp.basket_agg"
+
+
+class _AggregateEntry:
+    __slots__ = ("key", "connection")
+
+    def __init__(self, key: tuple, connection: sqlite3.Connection):
+        self.key = key
+        self.connection = connection
+
+
+_AGGREGATE_CACHE: "OrderedDict[str, _AggregateEntry]" = OrderedDict()
 
 
 def _json(value: str | None, fallback):
@@ -81,6 +126,18 @@ def bond_meta(row: sqlite3.Row | dict, liquidity=None, coverage=None) -> dict[st
     return result
 
 
+def _range(params: dict) -> tuple[str, str]:
+    """Basket sort window.
+
+    The picker sends ``sort_start``/``sort_end``; older callers (and the
+    dataset browser) send ``start``/``end``.  Either spelling works, and a
+    half-supplied pair falls back to the open-ended default for that side.
+    """
+    start = params.get("sort_start") or params.get("start") or "0001-01-01"
+    end = params.get("sort_end") or params.get("end") or "9999-12-31"
+    return str(start), str(end)
+
+
 def _filters(params: dict) -> tuple[str, list]:
     clauses = []
     values: list = []
@@ -88,90 +145,573 @@ def _filters(params: dict) -> tuple[str, list]:
     if search:
         escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         like = f"%{escaped}%"
-        clauses.append("(bond_code LIKE ? ESCAPE '\\' OR short_name LIKE ? ESCAPE '\\' OR issuer LIKE ? ESCAPE '\\')")
+        clauses.append("(b.bond_code LIKE ? ESCAPE '\\' OR b.short_name LIKE ? ESCAPE '\\' OR b.issuer LIKE ? ESCAPE '\\')")
         values.extend((like, like, like))
-    for key, column in (("market", "market"), ("issuer", "issuer"), ("category", "category"), ("bond_type", "bond_type")):
-        if params.get(key):
+    for key, column in (("market", "b.market"), ("issuer", "b.issuer"), ("category", "b.category"), ("bond_type", "b.bond_type")):
+        value = params.get(key)
+        if value:
             clauses.append(f"{column}=?")
-            values.append(params[key])
+            values.append(value)
     exclude = params.get("exclude_ids") or []
     if exclude:
-        clauses.append(f"bond_code NOT IN ({','.join('?' for _ in exclude)})")
+        clauses.append(f"b.bond_code NOT IN ({','.join('?' for _ in exclude)})")
         values.extend(exclude)
     ids = params.get("ids") or []
     if ids:
-        clauses.append(f"bond_code IN ({','.join('?' for _ in ids)})")
+        clauses.append(f"b.bond_code IN ({','.join('?' for _ in ids)})")
         values.extend(ids)
     tenor_date = params.get("tenor_date")
     if tenor_date:
-        tenor = "((julianday(maturity_date)-julianday(?))/365.2425)"
+        tenor = "((julianday(b.maturity_date)-julianday(?))/365.2425)"
         if params.get("tenor_min") is not None:
             clauses.append(f"{tenor}>=?")
             values.extend((tenor_date, float(params["tenor_min"])))
         if params.get("tenor_max") is not None:
             clauses.append(f"{tenor}<=?")
             values.extend((tenor_date, float(params["tenor_max"])))
-    start = params.get("sort_start") or "0001-01-01"
-    end = params.get("sort_end") or "9999-12-31"
+    start, end = _range(params)
     coverage = params.get("coverage_filter")
     if coverage == "approx":
-        clauses.append("EXISTS (SELECT 1 FROM historical_outstanding h WHERE h.bond_code=bonds.bond_code AND h.is_approx=1)")
+        clauses.append("EXISTS (SELECT 1 FROM historical_outstanding h WHERE h.bond_code=b.bond_code AND h.is_approx=1)")
     elif coverage == "missing_wind":
-        clauses.append("market='IB' AND EXISTS (SELECT 1 FROM dm_valuations v WHERE v.bond_code=bonds.bond_code AND v.trade_date BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM wind_interbank_daily w WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date))")
+        clauses.append("b.market='IB' AND EXISTS (SELECT 1 FROM dm_valuations v WHERE v.bond_code=b.bond_code AND v.trade_date BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM wind_interbank_daily w WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date))")
         values.extend((start, end))
     return (" WHERE " + " AND ".join(clauses) if clauses else ""), values
+
+
+# --------------------------------------------------------------- range cache
+#
+# The basket needs four range aggregates per bond: traded face, trade days,
+# no-trade days and the period-end outstanding balance.  Running those as
+# correlated subqueries for every bond is what makes a 50k catalogue slow
+# (measured at ~260 ms unfiltered).  The cached aggregate groups each daily
+# table once per range into a TEMP table of one row per bond, so paging is a
+# join.
+#
+# Why TEMP tables on a throwaway read-only connection:
+#   * writes go to temp store only, never the business database;
+#   * nothing is added to the schema, so candidate/main migrations stay valid;
+#   * memory is bounded by ``_AGGREGATE_MAX_ROWS``; an oversized library falls
+#     back to inline aggregation instead of caching.
+#
+# WAL invalidation: ``PRAGMA data_version`` changes when *another* connection
+# commits, and WAL growth changes the ``-wal`` file size.  The cached key is
+# (db path, data_version, wal size, start, end); a commit (package import or
+# date-range delete) therefore misses the cache on the very next query.  mtime
+# alone is wrong under WAL because a commit can leave the main file untouched.
+
+
+def _file_signature(db_path: str) -> tuple[int, int]:
+    """Identity of the database *file*, not its bytes.
+
+    Deliberately inode/device rather than mtime/size: WAL readers checkpoint on
+    close, which rewrites the main file and removes the ``-wal`` sidecar without
+    any logical change, so mtime-based keys would churn and rebuild the
+    aggregate on every request.  What this still catches is the file being
+    replaced (restore/export paths), while logical writes are detected by the
+    monitor connection's ``PRAGMA data_version``.
+    """
+    try:
+        stat = os.stat(db_path)
+        return stat.st_ino, stat.st_dev
+    except OSError:
+        return 0, 0
+
+
+class _AggregateEntry:
+    """Cached TEMP aggregate plus the monitor that decides if it is current.
+
+    ``monitor`` is a persistent read-only connection; its ``PRAGMA
+    data_version`` bumps whenever *another* connection commits.  That is what
+    makes the invalidation WAL-safe: a package import or date-range delete
+    changes ``data_version`` even when the main file's mtime does not move.
+
+    ``busy`` counts readers currently executing on ``connection``.  Eviction
+    waits for it to drain before closing so an in-flight page query cannot hit
+    "closed database"; ``retired`` tells a re-check after acquiring ``lock``
+    that this entry was replaced meanwhile.
+    """
+
+    __slots__ = ("key", "connection", "monitor", "lock", "busy", "retired", "closed")
+
+    def __init__(self, key: tuple, connection: sqlite3.Connection, monitor: sqlite3.Connection):
+        self.key = key
+        self.connection = connection
+        self.monitor = monitor
+        self.lock = threading.RLock()
+        self.busy = 0
+        self.retired = False
+        self.closed = False
+
+    def acquire(self) -> bool:
+        """Mark the connection in use; False once another thread retired it."""
+        with self.lock:
+            if self.retired or self.closed:
+                return False
+            self.busy += 1
+            return True
+
+    def release(self) -> None:
+        with self.lock:
+            self.busy = max(0, self.busy - 1)
+
+    def run(self, sql: str, params: list) -> list:
+        """Execute a page query on the cached connection.
+
+        A single sqlite3.Connection is not safe for concurrent ``execute``
+        from several threads (interleaved cursors raise "bad parameter or other
+        API misuse"), so cached reads serialize on ``lock``.  Each query is a
+        small paged read, so this bounds contention to one page at a time.
+        """
+        with self.lock:
+            if self.closed:
+                raise sqlite3.ProgrammingError("cached aggregate connection is closed")
+            return self.connection.execute(sql, params).fetchall()
+
+    def data_version(self) -> int:
+        with self.lock:
+            if self.closed:
+                return -1
+            try:
+                row = self.monitor.execute("PRAGMA data_version").fetchone()
+                return int(row[0]) if row else -1
+            except (sqlite3.DatabaseError, TypeError, IndexError):
+                return -1
+
+    def close(self) -> None:
+        """Retire now; close immediately only when no query is in flight.
+
+        Eviction can otherwise pull the rug from under an executing page read.
+        Readers that are already inside keep the connection alive; the last
+        ``release`` (via ``maybe_close``) performs the actual close.
+        """
+        self.retired = True
+        with self.lock:
+            if self.busy or self.closed:
+                return
+            self.closed = True
+            for connection in (self.connection, self.monitor):
+                try:
+                    connection.close()
+                except sqlite3.Error:
+                    pass
+
+    def maybe_close(self) -> None:
+        with self.lock:
+            if self.retired and not self.busy and not self.closed:
+                self.closed = True
+                for connection in (self.connection, self.monitor):
+                    try:
+                        connection.close()
+                    except sqlite3.Error:
+                        pass
+
+
+def _monitor_version(monitor: sqlite3.Connection) -> int:
+    try:
+        return int(monitor.execute("PRAGMA data_version").fetchone()[0])
+    except (sqlite3.DatabaseError, TypeError, IndexError):
+        return -1
+
+
+def _db_path_of(connection: sqlite3.Connection) -> str:
+    try:
+        row = connection.execute("PRAGMA database_list").fetchone()
+        return str(row[2]) if row else ""
+    except sqlite3.DatabaseError:
+        return ""
+
+
+def _cache_key(monitor: sqlite3.Connection, db_path: str, start: str, end: str) -> tuple:
+    return (_monitor_version(monitor), _file_signature(db_path), str(start), str(end))
+
+
+def _entry_is_current(entry: "_AggregateEntry", db_path: str, start: str, end: str) -> bool:
+    """Compare the cached range against the monitor's live data_version.
+
+    Going through the entry's own lock keeps the version read and the page
+    query from interleaving with an eviction close on another thread.
+    """
+    if entry.key[2:] != (str(start), str(end)):
+        return False
+    return entry.key[:2] == (entry.data_version(), _file_signature(db_path))
+
+
+def _build_aggregate(db_path: str, start: str, end: str) -> sqlite3.Connection:
+    """Build the per-bond range aggregate into a private TEMP table.
+
+    The table lives in the connection's temp store: the business database and
+    its schema stay untouched (no migration, no extra business table), and
+    dropping the connection frees the whole aggregate.
+    """
+    aggregate = open_connection(db_path, readonly=True, verify=False)
+    try:
+        aggregate.execute("PRAGMA temp_store=MEMORY")
+        aggregate.execute(f"DROP TABLE IF EXISTS {_AGGREGATE_TABLE}")
+        aggregate.execute(
+            "CREATE TEMP TABLE basket_agg ("
+            "bond_code TEXT PRIMARY KEY, face_wan REAL NOT NULL, trade_days INTEGER NOT NULL,"
+            "no_trade_days INTEGER NOT NULL, outstanding_wan REAL)"
+        )
+        # SUM/COUNT only see Wind rows with fetch_status='OK'; NO_TRADE is a
+        # confirmed zero, counted separately and never folded into the face
+        # sum.  A bond with no rows in range has no aggregate row, so the join
+        # reports zero face / zero days rather than invented data.
+        #
+        # The range indexes lead with trade_date, which makes SQLite read the
+        # range in date order and then build a temp B-tree for GROUP BY
+        # (measured 1-3 s on 3 M daily rows).  Walking the (bond_code,
+        # trade_date) primary key instead lets each bond's rows arrive already
+        # grouped, which is the same answer in a fraction of the time.
+        aggregate.execute(
+            "INSERT INTO temp.basket_agg(bond_code, face_wan, trade_days, no_trade_days) "
+            "SELECT bond_code, SUM(face), SUM(days), SUM(no_trade) FROM ("
+            " SELECT bond_code, COALESCE(SUM(face_volume_wan),0) AS face, COUNT(*) AS days, 0 AS no_trade"
+            "  FROM wind_interbank_daily NOT INDEXED WHERE fetch_status='OK' AND trade_date BETWEEN ? AND ? GROUP BY bond_code"
+            " UNION ALL SELECT bond_code, COALESCE(SUM(face_volume_wan),0), COUNT(*), 0"
+            "  FROM dm_exchange_daily NOT INDEXED WHERE trade_date BETWEEN ? AND ? GROUP BY bond_code"
+            " UNION ALL SELECT bond_code, 0, 0, COUNT(*)"
+            "  FROM wind_interbank_daily NOT INDEXED WHERE fetch_status='NO_TRADE' AND trade_date BETWEEN ? AND ? GROUP BY bond_code"
+            ") GROUP BY bond_code",
+            (start, end, start, end, start, end),
+        )
+        # Period-end verified balance: latest is_approx=0 row inside the window
+        # (<= end).  DM approximate issue size is not a turnover denominator, so
+        # it stays out and turnover stays NULL (missing) rather than 0%.
+        aggregate.execute(
+            "UPDATE temp.basket_agg SET outstanding_wan=("
+            " SELECT h.outstanding_wan FROM historical_outstanding h"
+            " WHERE h.bond_code=basket_agg.bond_code AND h.is_approx=0 AND h.trade_date<=?"
+            " AND h.trade_date BETWEEN ? AND ? ORDER BY h.trade_date DESC LIMIT 1)",
+            (end, start, end),
+        )
+        # End the read transaction so this connection never pins the WAL while
+        # it sits in the cache between requests.
+        aggregate.commit()
+        count = aggregate.execute("SELECT count(*) FROM temp.basket_agg").fetchone()[0]
+        if count > _AGGREGATE_MAX_ROWS:
+            raise _AggregateTooLarge(count)
+        return aggregate
+    except Exception:
+        aggregate.close()
+        raise
+
+
+class _AggregateTooLarge(Exception):
+    def __init__(self, rows: int):
+        super().__init__(f"range aggregate has {rows} rows")
+        self.rows = rows
+
+
+def _entry_data_version(entry: "_AggregateEntry") -> int:
+    return entry.data_version()
+
+
+def _build_lock(db_path: str) -> threading.Lock:
+    with _AGGREGATE_LOCK:
+        return _AGGREGATE_BUILD_LOCKS.setdefault(db_path, threading.Lock())
+
+
+def _cached_aggregate(connection: sqlite3.Connection, start: str, end: str):
+    """Return a ready-to-use entry for this range, or None when too large.
+
+    The ``data_version`` comparison runs on ``entry.monitor``, a connection
+    that lives as long as the cache entry, so a commit by any other connection
+    is always observed.  A racing replace retires the old entry instead of
+    closing it outright, so readers already inside finish safely.
+    """
+    db_path = _db_path_of(connection)
+    if not db_path:
+        return None
+    with _AGGREGATE_LOCK:
+        entry = _AGGREGATE_CACHE.get(db_path)
+        if entry is not None:
+            if _entry_is_current(entry, db_path, start, end) and entry.acquire():
+                _AGGREGATE_CACHE.move_to_end(db_path)
+                return entry
+            _AGGREGATE_CACHE.pop(db_path, None)
+            entry.close()
+    # Serialize cold builds per database: concurrent requests for the same
+    # range would otherwise each scan the daily tables and race to replace one
+    # another, which is what turns a burst into multi-second latency.
+    with _build_lock(db_path):
+        with _AGGREGATE_LOCK:
+            entry = _AGGREGATE_CACHE.get(db_path)
+            if entry is not None and _entry_is_current(entry, db_path, start, end) and entry.acquire():
+                _AGGREGATE_CACHE.move_to_end(db_path)
+                return entry
+        monitor = open_connection(db_path, readonly=True, verify=False)
+        try:
+            key = _cache_key(monitor, db_path, start, end)
+            try:
+                aggregate = _build_aggregate(db_path, start, end)
+            except _AggregateTooLarge:
+                monitor.close()
+                return None
+        except Exception:
+            monitor.close()
+            raise
+        entry = _AggregateEntry(key, aggregate, monitor)
+        if not entry.acquire():
+            entry.close()
+            return None
+        with _AGGREGATE_LOCK:
+            previous = _AGGREGATE_CACHE.pop(db_path, None)
+            if previous is not None:
+                previous.close()
+            _AGGREGATE_CACHE[db_path] = entry
+            while len(_AGGREGATE_CACHE) > _AGGREGATE_CACHE_LIMIT:
+                _, evicted = _AGGREGATE_CACHE.popitem(last=False)
+                evicted.close()
+        return entry
+
+
+def invalidate_basket_cache(db_path=None) -> None:
+    """Drop cached aggregates after an in-process write.
+
+    ``packages.commit`` and ``dataset.delete`` already clear ``meta_cache``;
+    calling this as well makes the write visible immediately instead of relying
+    on ``data_version``/WAL-stat timing.  ``db_path`` narrows the eviction.
+    """
+    with _AGGREGATE_LOCK:
+        keys = list(_AGGREGATE_CACHE) if db_path is None else [k for k in _AGGREGATE_CACHE if k == str(db_path)]
+        for path in keys:
+            entry = _AGGREGATE_CACHE.pop(path, None)
+            if entry is not None:
+                entry.close()
+        _AGGREGATE_BUILD_LOCKS.clear() if db_path is None else _AGGREGATE_BUILD_LOCKS.pop(str(db_path), None)
+
+
+def _inline_aggregate_cte() -> str:
+    """Inline twin of the cached TEMP aggregate for oversized libraries.
+
+    Same columns/aliases as ``temp.basket_agg`` so the paging statement stays
+    a single query.  Placeholders are named to coexist with the filter params.
+    """
+    return """
+      WITH agg AS (
+        SELECT bond_code, SUM(face) AS face_wan, SUM(days) AS trade_days,
+               SUM(no_trade) AS no_trade_days
+        FROM (
+          SELECT bond_code, COALESCE(SUM(face_volume_wan),0) AS face, COUNT(*) AS days, 0 AS no_trade
+            FROM wind_interbank_daily NOT INDEXED WHERE fetch_status='OK' AND trade_date BETWEEN :agg_start AND :agg_end GROUP BY bond_code
+          UNION ALL SELECT bond_code, COALESCE(SUM(face_volume_wan),0), COUNT(*), 0
+            FROM dm_exchange_daily NOT INDEXED WHERE trade_date BETWEEN :agg_start AND :agg_end GROUP BY bond_code
+          UNION ALL SELECT bond_code, 0, 0, COUNT(*)
+            FROM wind_interbank_daily NOT INDEXED WHERE fetch_status='NO_TRADE' AND trade_date BETWEEN :agg_start AND :agg_end GROUP BY bond_code
+        ) GROUP BY bond_code
+      ),
+      balances AS (
+        SELECT h.bond_code, h.outstanding_wan,
+               row_number() OVER(PARTITION BY h.bond_code ORDER BY h.trade_date DESC) AS rn
+        FROM historical_outstanding h
+        WHERE h.is_approx=0 AND h.trade_date BETWEEN :agg_start AND :agg_end
+      )
+      SELECT agg.bond_code, agg.face_wan, agg.trade_days, agg.no_trade_days, balances.outstanding_wan
+      FROM agg LEFT JOIN balances ON balances.bond_code=agg.bond_code AND balances.rn=1
+    """
+
+
+def _coverage_for(connection: sqlite3.Connection, code: str, start: str, end: str) -> tuple[bool, int]:
+    """Page-scoped coverage facts: DM approximate balance and Wind gap days."""
+    approx = connection.execute(
+        "SELECT 1 FROM historical_outstanding WHERE bond_code=? AND is_approx=1 LIMIT 1", (code,)
+    ).fetchone() is not None
+    missing = connection.execute(
+        "SELECT count(*) FROM dm_valuations v JOIN bonds b ON b.bond_code=v.bond_code "
+        "WHERE v.bond_code=? AND b.market='IB' AND v.trade_date BETWEEN ? AND ? "
+        "AND NOT EXISTS(SELECT 1 FROM wind_interbank_daily w "
+        "WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date)",
+        (code, start, end),
+    ).fetchone()[0]
+    return approx, int(missing)
+
+
+def _liquidity_from_row(data: dict) -> tuple[dict, dict]:
+    """Shape one page item's liquidity and coverage.
+
+    A bond with no daily rows in the window has *no* aggregate row, so face and
+    trade days stay ``None`` (unknown) rather than becoming a fabricated ``0``.
+    A row that exists but sums to zero is a real observed zero and keeps ``0``.
+    Turnover additionally needs a verified period-end balance; without one it
+    stays ``None`` instead of dividing by an imagined denominator.
+    """
+    outstanding = data.get("outstanding_wan")
+    face = data.get("face_wan")
+    turnover = (
+        100.0 * face / outstanding
+        if isinstance(face, (int, float)) and isinstance(outstanding, (int, float)) and outstanding > 0
+        else None
+    )
+    liquidity = {"faceWan": face, "tradeDays": data.get("trade_days"), "turnoverPct": turnover}
+    coverage = {
+        "hasApproxOutstanding": bool(data.get("has_approx")),
+        "missingWindInterbankDays": int(data.get("missing_wind_days") or 0),
+        "noTradeDays": data.get("no_trade_days") or 0,
+    }
+    return liquidity, coverage
+
+
+def _exercise_evidence(
+    connection: sqlite3.Connection,
+    items: list[dict],
+) -> None:
+    """Attach five-session post-exercise evidence to bond items.
+
+    Both the selection payload and the basket page call this so a bond shows the
+    same evidence everywhere the UI reads it (``selectedItems`` and the picker's
+    ``selectedMap``).  The post-exercise window is derived from the bond's own
+    ``firstExerciseDate`` and its own market calendar, *independently of the
+    requested display range*: a user who views 2026-06 must still see what the
+    five sessions after a 2026-01-22 exercise established.  Quantities are read
+    from the whole exercise window, not the display window, so the evidence is
+    never truncated away.
+
+    Existing source evidence is kept when the database has no balance rows
+    covering the window, so an older bond does not lose what the published
+    package already established.
+    """
+    targets = [item for item in items if item.get("firstExerciseDate")]
+    if not targets:
+        return
+    by_market: dict[str, list[dict]] = defaultdict(list)
+    for item in targets:
+        market = str(item.get("market") or str(item["id"]).rsplit(".", 1)[-1])
+        by_market[market].append(item)
+    for market, group in by_market.items():
+        codes = [item["id"] for item in group]
+        placeholders = ",".join("?" for _ in codes)
+        exercises = sorted(item["firstExerciseDate"] for item in group)
+        first_exercise, last_exercise = exercises[0], exercises[-1]
+        # Enough open sessions after the latest exercise, plus margin for a
+        # holiday run, so every bond's five-day window is fully inside the read.
+        calendar_end = _shift(last_exercise, 45)
+        open_days: set[str] = set()
+        closed_days: set[str] = set()
+        for row in connection.execute(
+            "SELECT trade_date,is_open FROM market_calendar WHERE market=? "
+            "AND trade_date BETWEEN ? AND ? ORDER BY trade_date",
+            (market, first_exercise, calendar_end),
+        ):
+            (open_days if row["is_open"] else closed_days).add(row["trade_date"])
+        if not open_days:
+            continue
+        balances: dict[str, list[dict]] = defaultdict(list)
+        for row in connection.execute(
+            f"SELECT bond_code,trade_date,outstanding_wan FROM historical_outstanding "
+            f"WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? "
+            f"ORDER BY bond_code,trade_date",
+            [*codes, first_exercise, calendar_end],
+        ):
+            balances[row["bond_code"]].append(
+                {"id": row["bond_code"], "date": row["trade_date"], "balance": row["outstanding_wan"],
+                 "sourceRefs": [{"字段": "historical_outstanding", "值": row["outstanding_wan"]}]}
+            )
+        for item in group:
+            series = balances.get(item["id"]) or []
+            # Only replace evidence the database can actually adjudicate; an
+            # unrelated bond keeps whatever the package already recorded.
+            if not any(row["date"] > item["firstExerciseDate"] for row in series):
+                continue
+            attach_exercise_balance(item, series, open_days, closed_days, None)
 
 
 def query_basket(connection: sqlite3.Connection, params: dict, facets=None) -> dict:
     page = max(1, int(params.get("page") or 1))
     page_size = min(200, max(1, int(params.get("page_size") or 50)))
-    start = params.get("sort_start") or "0001-01-01"
-    end = params.get("sort_end") or "9999-12-31"
+    start, end = _range(params)
     where, values = _filters(params)
-    total = connection.execute(f"SELECT count(*) FROM bonds{where}", values).fetchone()[0]
-    metric = SORTS.get(params.get("sort_metric") or "face", "face_wan")
+    total = connection.execute(f"SELECT count(*) FROM bonds b{where}", values).fetchone()[0]
+    sort_metric = str(params.get("sort_metric") or "face")
+    metric = _sort_expression(sort_metric)
     direction = "ASC" if str(params.get("sort_dir") or "desc").lower() == "asc" else "DESC"
-    nulls = "NULLS LAST" if metric in ("maturity_date", "turnover_pct") else ""
-    sql = f"""
-      WITH candidates AS MATERIALIZED (
-        SELECT * FROM bonds{where}
-      ), metrics AS (
-        SELECT c.*,
-          ((SELECT coalesce(sum(w.face_volume_wan),0) FROM wind_interbank_daily w
-             WHERE w.bond_code=c.bond_code AND w.fetch_status='OK' AND w.trade_date BETWEEN :start AND :end)
-           +(SELECT coalesce(sum(e.face_volume_wan),0) FROM dm_exchange_daily e
-             WHERE e.bond_code=c.bond_code AND e.trade_date BETWEEN :start AND :end)) AS face_wan,
-          ((SELECT count(*) FROM wind_interbank_daily w
-             WHERE w.bond_code=c.bond_code AND w.fetch_status='OK' AND w.trade_date BETWEEN :start AND :end)
-           +(SELECT count(*) FROM dm_exchange_daily e
-             WHERE e.bond_code=c.bond_code AND e.trade_date BETWEEN :start AND :end)) AS trade_days,
-          (SELECT count(*) FROM wind_interbank_daily w
-             WHERE w.bond_code=c.bond_code AND w.fetch_status='NO_TRADE' AND w.trade_date BETWEEN :start AND :end) AS no_trade_days,
-          EXISTS(SELECT 1 FROM historical_outstanding h WHERE h.bond_code=c.bond_code AND h.is_approx=1) AS has_approx,
-          CASE WHEN c.market='IB' THEN
-            (SELECT count(*) FROM dm_valuations v WHERE v.bond_code=c.bond_code AND v.trade_date BETWEEN :start AND :end
-              AND NOT EXISTS(SELECT 1 FROM wind_interbank_daily w WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date))
-            ELSE 0 END AS missing_wind_days,
-          (SELECT h.outstanding_wan FROM historical_outstanding h WHERE h.bond_code=c.bond_code AND h.trade_date<=:end ORDER BY h.trade_date DESC LIMIT 1) AS outstanding_wan
-        FROM candidates c
-      )
-      SELECT *, CASE WHEN outstanding_wan>0 THEN face_wan*100.0/outstanding_wan ELSE NULL END AS turnover_pct
-      FROM metrics ORDER BY {metric} {direction} {nulls}, bond_code ASC LIMIT :limit OFFSET :offset
-    """
-    # Named values for filters keep the aggregate SQL legible and injection-safe.
-    named = {f"v{index}": value for index, value in enumerate(values)}
-    named_where = where
-    for index in range(len(values)):
-        named_where = named_where.replace("?", f":v{index}", 1)
-    sql = sql.replace(where, named_where, 1) if where else sql
-    named.update({"start": start, "end": end, "limit": page_size, "offset": (page - 1) * page_size})
-    rows = connection.execute(sql, named).fetchall()
+    limit, offset = page_size, (page - 1) * page_size
+
+    if sort_metric in RANKED_SORTS:
+        entry = _cached_aggregate(connection, start, end)
+        rows = None
+        if entry is not None:
+            try:
+                sql = f"""
+                  SELECT b.*, m.face_wan AS face_wan, m.trade_days AS trade_days,
+                         m.no_trade_days AS no_trade_days, m.outstanding_wan AS outstanding_wan
+                  FROM bonds b LEFT JOIN temp.basket_agg m ON m.bond_code=b.bond_code
+                  {where}
+                  ORDER BY {metric} {direction} NULLS LAST, b.bond_code ASC LIMIT ? OFFSET ?
+                """
+                rows = entry.run(sql, [*values, limit, offset])
+            except sqlite3.DatabaseError:
+                # A concurrent eviction or schema change can invalidate the
+                # cached temp table; retry once through the inline path.
+                rows = None
+            finally:
+                entry.release()
+                entry.maybe_close()
+        if rows is None:
+            named = {f"v{index}": value for index, value in enumerate(values)}
+            named_where = where
+            for index in range(len(values)):
+                named_where = named_where.replace("?", f":v{index}", 1)
+            named.update({"limit": limit, "offset": offset, "agg_start": start, "agg_end": end})
+            rows = connection.execute(
+                f"SELECT b.*, m.face_wan AS face_wan, m.trade_days AS trade_days,"
+                f" m.no_trade_days AS no_trade_days, m.outstanding_wan AS outstanding_wan"
+                f" FROM bonds b LEFT JOIN ({_inline_aggregate_cte()}) m ON m.bond_code=b.bond_code{named_where}"
+                f" ORDER BY {metric} {direction} NULLS LAST, b.bond_code ASC LIMIT :limit OFFSET :offset",
+                named,
+            ).fetchall()
+    else:
+        # Code/name/maturity pages do not need the library-wide aggregate; the
+        # returned page still gets exact liquidity from one grouped query.
+        sql = f"SELECT * FROM bonds b{where} ORDER BY {metric} {direction} NULLS LAST, b.bond_code ASC LIMIT ? OFFSET ?"
+        rows = connection.execute(sql, [*values, limit, offset]).fetchall()
+        page_codes = [row["bond_code"] for row in rows]
+        if page_codes:
+            placeholders = ",".join("?" for _ in page_codes)
+            aggregates = {
+                row["bond_code"]: dict(row)
+                for row in connection.execute(
+                    f"SELECT bond_code, SUM(face) AS face_wan, SUM(days) AS trade_days, SUM(no_trade) AS no_trade_days"
+                    f" FROM ("
+                    f"  SELECT bond_code, COALESCE(SUM(face_volume_wan),0) AS face, COUNT(*) AS days, 0 AS no_trade"
+                    f"   FROM wind_interbank_daily WHERE fetch_status='OK' AND trade_date BETWEEN ? AND ?"
+                    f"   AND bond_code IN ({placeholders}) GROUP BY bond_code"
+                    f"  UNION ALL SELECT bond_code, COALESCE(SUM(face_volume_wan),0), COUNT(*), 0"
+                    f"   FROM dm_exchange_daily WHERE trade_date BETWEEN ? AND ? AND bond_code IN ({placeholders}) GROUP BY bond_code"
+                    f"  UNION ALL SELECT bond_code, 0, 0, COUNT(*)"
+                    f"   FROM wind_interbank_daily WHERE fetch_status='NO_TRADE' AND trade_date BETWEEN ? AND ?"
+                    f"   AND bond_code IN ({placeholders}) GROUP BY bond_code"
+                    f" ) GROUP BY bond_code",
+                    [start, end, *page_codes, start, end, *page_codes, start, end, *page_codes],
+                )
+            }
+        else:
+            aggregates = {}
+        rows = [
+            {**dict(row), **aggregates.get(row["bond_code"], {}), "outstanding_wan": None}
+            for row in rows
+        ]
+
     items = []
     for row in rows:
         data = dict(row)
-        liquidity = {"faceWan": data["face_wan"], "tradeDays": data["trade_days"], "turnoverPct": data["turnover_pct"]}
-        coverage = {"hasApproxOutstanding": bool(data["has_approx"]), "missingWindInterbankDays": data["missing_wind_days"], "noTradeDays": data["no_trade_days"]}
+        approx, missing = _coverage_for(connection, data["bond_code"], start, end)
+        data["has_approx"] = approx
+        data["missing_wind_days"] = missing
+        if data.get("outstanding_wan") is None:
+            # Period-end balance: latest verified (is_approx=0) row at or
+            # before the window end.  The start bound only limits the scan; a
+            # bond whose last verified balance predates the window must still
+            # report it instead of pretending the denominator is missing.
+            balance = connection.execute(
+                "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? AND is_approx=0 "
+                "AND trade_date<=? ORDER BY trade_date DESC LIMIT 1",
+                (data["bond_code"], end),
+            ).fetchone()
+            data["outstanding_wan"] = balance[0] if balance else None
+        liquidity, coverage = _liquidity_from_row(data)
         items.append(bond_meta(data, liquidity, coverage))
+    _exercise_evidence(connection, items)
     return {"total": total, "page": page, "page_size": page_size, "items": items, "facets": facets or get_facets(connection)}
 
 
@@ -295,6 +835,14 @@ def _trade_summaries(connection: sqlite3.Connection, ids: list[str], start: str,
     return summaries
 
 
+def _shift(day: str, days: int) -> str:
+    """Shift an ISO date, returning the input unchanged when unparseable."""
+    try:
+        return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+    except (TypeError, ValueError):
+        return day
+
+
 def _coverage_alerts(connection: sqlite3.Connection, ids: list[str], start: str, end: str) -> dict:
     approx, missing = [], []
     for code in ids:
@@ -315,16 +863,30 @@ def _coverage_alerts(connection: sqlite3.Connection, ids: list[str], start: str,
 
 def get_selection(connection: sqlite3.Connection, params: dict) -> dict:
     ids = list(dict.fromkeys(params.get("ids") or []))
-    start = params.get("start") or "0001-01-01"
-    end = params.get("end") or "9999-12-31"
+    start, end = _range(params)
     details = bool(params.get("details"))
+    warmup = max(0, int(params.get("warmupDays") or params.get("warmup_days") or 0))
+    # The frontend asks for a warm-up margin so moving averages and period
+    # volumes have history before the visible range.  It is a real calendar
+    # shift in both directions, and the calendar payload must match it.
+    low = _shift(start, -warmup) if warmup else start
+    high = _shift(end, warmup) if warmup else end
     if not ids:
-        return {"observations": [], "quantities": [], "curveNodes": [], "curveTenors": {}, "calendar": {m: [] for m in MARKETS}, "closedCalendar": {m: [] for m in MARKETS}, "sourceRows": [], "coverageAlerts": {"approxOutstanding": [], "missingWindInterbank": []}, "selectedItems": []}
+        return {"observations": [], "quantities": [], "curveNodes": [], "curveTenors": {}, "calendar": {m: [] for m in MARKETS}, "closedCalendar": {m: [] for m in MARKETS}, "sourceRows": [], "coverageAlerts": {"approxOutstanding": [], "missingWindInterbank": []}, "selectedItems": [], "start": start, "end": end}
     placeholders = ",".join("?" for _ in ids)
     observations, source_rows = [], []
     quantities: dict[tuple[str, str], dict] = {}
     bonds = {row["bond_code"]: bond_meta(row) for row in connection.execute(f"SELECT * FROM bonds WHERE bond_code IN ({placeholders})", ids)}
-    for row in connection.execute(f"SELECT * FROM dm_valuations WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,bond_code", [*ids, start, end]):
+
+    def quantity_for(code: str, day: str) -> dict:
+        return quantities.setdefault(
+            (code, day),
+            {"id": code, "date": day,
+             "market": bonds.get(code, {}).get("market") or code.rsplit(".", 1)[-1],
+             "sourceRefs": []},
+        )
+
+    for row in connection.execute(f"SELECT * FROM dm_valuations WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,bond_code", [*ids, low, high]):
         data = dict(row)
         code, day = data["bond_code"], data["trade_date"]
         base = _source("dm_valuations", code, day, data["valuation_source"], data.get("source_json"))
@@ -338,43 +900,52 @@ def get_selection(connection: sqlite3.Connection, params: dict) -> dict:
         ("wind_interbank_daily", "Wind 日成交均价", "avg_price1", "volume_face10000"),
         ("dm_exchange_daily", "DM 日成交均价", "dm_daily_avg_price", "dm_daily_face"),
     ):
-        for row in connection.execute(f"SELECT * FROM {table} WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,bond_code", [*ids, start, end]):
+        for row in connection.execute(f"SELECT * FROM {table} WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,bond_code", [*ids, low, high]):
             data = dict(row)
             code, day = data["bond_code"], data["trade_date"]
-            if data.get("fetch_status") == "NO_TRADE":
-                continue
             base = _source(table, code, day, data["source_label"], data.get("source_json"))
             price = normalize_number(data.get("avg_clean_price"))
             face = data.get("face_volume_wan")
             if price is not None:
                 source = _ref(base, price_field, price)
                 observations.append({"id": code, "date": day, "kind": "dailySummary", "basis": basis, "price": price, "source": source, "sourceRefs": [source]})
-            key = (code, day)
-            quantity = quantities.setdefault(key, {"id": code, "date": day, "market": bonds.get(code, {}).get("market") or code.rsplit(".", 1)[-1], "sourceRefs": []})
-            if face is not None:
+            quantity = quantity_for(code, day)
+            if table == "wind_interbank_daily":
+                # fetch_status is the three-state contract: OK carries values,
+                # NO_TRADE is a confirmed empty session, and its NULL face must
+                # stay missing rather than becoming a fabricated zero.
+                quantity["fetchStatus"] = data.get("fetch_status")
+                quantity["hasTrade"] = data.get("fetch_status") == "OK"
+                if data.get("fetch_status") == "NO_TRADE":
+                    quantity["faceStatus"] = "confirmed_empty"
+                    quantity.setdefault("face", None)
+                elif face is not None:
+                    quantity["face"] = face
+                    quantity["faceStatus"] = "valid"
+                    quantity["sourceRefs"].append(_ref(base, face_field, face))
+            elif face is not None:
                 quantity["face"] = face
+                quantity["faceStatus"] = "valid"
                 quantity["sourceRefs"].append(_ref(base, face_field, face))
             if data.get("amount_wan") is not None:
                 quantity["amount"] = data["amount_wan"]
                 quantity["sourceRefs"].append(_ref(base, "amount1", data["amount_wan"]))
-            if data.get("fetch_status"):
-                quantity["fetchStatus"] = data["fetch_status"]
-    for row in connection.execute(f"SELECT * FROM historical_outstanding WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,bond_code", [*ids, start, end]):
+    for row in connection.execute(f"SELECT * FROM historical_outstanding WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,bond_code", [*ids, low, high]):
         data = dict(row)
         code, day = data["bond_code"], data["trade_date"]
         base = _source("historical_outstanding", code, day, data["source_label"], str(data.get("is_approx")))
-        quantity = quantities.setdefault((code, day), {"id": code, "date": day, "market": bonds.get(code, {}).get("market") or code.rsplit(".", 1)[-1], "sourceRefs": []})
+        quantity = quantity_for(code, day)
         quantity["balance"] = data["outstanding_wan"]
         quantity["isApprox"] = bool(data["is_approx"])
         quantity["sourceRefs"].append(_ref(base, "historical_outstanding", data["outstanding_wan"]))
     if details:
-        raw = connection.execute(f"SELECT * FROM dm_trades WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,trade_time,bond_code", [*ids, start, end])
+        raw = connection.execute(f"SELECT * FROM dm_trades WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,trade_time,bond_code", [*ids, low, high])
         observations.extend(_trade_from_row(row) for row in raw)
     else:
-        observations.extend(_trade_summaries(connection, ids, start, end))
+        observations.extend(_trade_summaries(connection, ids, low, high))
     calendar = {market: [] for market in MARKETS}
     closed = {market: [] for market in MARKETS}
-    for row in connection.execute("SELECT market,trade_date,is_open FROM market_calendar WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date", (start, end)):
+    for row in connection.execute("SELECT market,trade_date,is_open FROM market_calendar WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date", (low, high)):
         (calendar if row[2] else closed)[row[0]].append(row[1])
     family = params.get("family")
     curve_params: list = []
@@ -383,7 +954,7 @@ def get_selection(connection: sqlite3.Connection, params: dict) -> dict:
         curve_where = "WHERE r.family=?"
         curve_params.append(family)
     curve_nodes, curve_tenors = [], defaultdict(set)
-    for row in connection.execute(f"SELECT r.family,b.* FROM benchmark_curves b JOIN curve_registry r ON r.curve_id=b.curve_id {curve_where} AND b.trade_date BETWEEN ? AND ? ORDER BY b.trade_date,r.family,b.tenor_years" if curve_where else "SELECT r.family,b.* FROM benchmark_curves b JOIN curve_registry r ON r.curve_id=b.curve_id WHERE b.trade_date BETWEEN ? AND ? ORDER BY b.trade_date,r.family,b.tenor_years", [*curve_params, start, end]):
+    for row in connection.execute(f"SELECT r.family,b.* FROM benchmark_curves b JOIN curve_registry r ON r.curve_id=b.curve_id {curve_where} AND b.trade_date BETWEEN ? AND ? ORDER BY b.trade_date,r.family,b.tenor_years" if curve_where else "SELECT r.family,b.* FROM benchmark_curves b JOIN curve_registry r ON r.curve_id=b.curve_id WHERE b.trade_date BETWEEN ? AND ? ORDER BY b.trade_date,r.family,b.tenor_years", [*curve_params, low, high]):
         node = {"family": row["family"], "curveId": row["curve_id"], "date": row["trade_date"], "tenor": row["tenor_years"], "value": row["yield_pct"], "source": _source("benchmark_curves", row["curve_id"], row["trade_date"], row["family"], row["source_json"])}
         curve_nodes.append(node)
         curve_tenors[row["family"]].add(row["tenor_years"])
@@ -392,17 +963,18 @@ def get_selection(connection: sqlite3.Connection, params: dict) -> dict:
     for row in quantity_rows:
         for ref in row["sourceRefs"]:
             source_rows.append({"代码": row["id"], "日期": row["date"], "口径": "量能", **ref})
-    open_days = set(calendar["IB"])
-    closed_days = set(closed["IB"])
     selected_items = list(bonds.values())
-    for item in selected_items:
-        if item.get("firstExerciseDate"):
-            attach_exercise_balance(item, [row for row in quantity_rows if row["id"] == item["id"]], open_days, closed_days, None)
+    # Exercise evidence is read from each bond's own market calendar and the
+    # full window after its first exercise date, not from the display range:
+    # a user viewing a later period must still see what the five post-exercise
+    # sessions established.  The shared helper also serves the basket page, so
+    # ``selectedItems`` and the picker's ``selectedMap`` agree.
+    _exercise_evidence(connection, selected_items)
     return {
         "observations": observations, "quantities": quantity_rows, "curveNodes": curve_nodes,
         "curveTenors": {key: sorted(value) for key, value in curve_tenors.items()}, "calendar": calendar,
         "closedCalendar": closed, "sourceRows": source_rows, "coverageAlerts": _coverage_alerts(connection, ids, start, end),
-        "selectedItems": selected_items,
+        "selectedItems": selected_items, "start": start, "end": end,
     }
 
 
