@@ -3,12 +3,13 @@ from __future__ import annotations
 import csv
 import io
 import re
+from datetime import date
 from sqlite3 import Connection
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.dependencies import database
 from backend.app.services.observatory_query import query_basket
@@ -19,12 +20,23 @@ BOND_TABLES = {"bonds", "dm_valuations", "dm_trades", "wind_interbank_daily", "d
 PUBLIC_TABLES = {"market_calendar", "curve_registry", "benchmark_curves"}
 DATE_TABLES = BOND_TABLES - {"bonds"}
 FORMULA = re.compile(r"^[=+\-@\t\r]")
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _table(name: str, allowed: set[str]):
     if name not in allowed:
         raise HTTPException(400, "Table is not in the read-only business whitelist")
     return name
+
+
+def _iso_date(value: str | None, label: str) -> date:
+    """Parse a strict ``YYYY-MM-DD`` range bound, rejecting timestamps."""
+    if value is None or not ISO_DATE.fullmatch(value.strip()):
+        raise HTTPException(400, f"{label} must be a YYYY-MM-DD date")
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise HTTPException(400, f"{label} is not a valid calendar date: {value}") from exc
 
 
 def _rows(connection: Connection, sql: str, values: list, page: int, page_size: int, order: str):
@@ -101,30 +113,53 @@ def public_table(table: str, start: str = "", end: str = "", market: str = "", c
 
 class DeleteRequest(BaseModel):
     bond_codes: list[str] = Field(min_length=1, max_length=1000)
+    # ``mode`` is deliberately required: a missing mode must never degrade
+    # into an implicit bulk deletion of whole bonds.
     mode: Literal["bond", "date_range"]
     start: str | None = None
     end: str | None = None
+
+    @field_validator("bond_codes")
+    @classmethod
+    def _non_blank_codes(cls, value: list[str]) -> list[str]:
+        codes = [code.strip() for code in value if code and code.strip()]
+        if not codes:
+            raise ValueError("bond_codes must contain at least one non-empty code")
+        return codes
 
 
 @router.post("/delete")
 def delete(payload: DeleteRequest, request: Request, connection: Connection = Depends(database)):
     codes = list(dict.fromkeys(payload.bond_codes))
     placeholders = ",".join("?" for _ in codes)
-    if payload.mode == "date_range" and (not payload.start or not payload.end or payload.start > payload.end):
-        raise HTTPException(400, "A valid start and end are required for date_range deletion")
+    start = end = None
+    if payload.mode == "date_range":
+        start = _iso_date(payload.start, "start")
+        end = _iso_date(payload.end, "end")
+        if start > end:
+            raise HTTPException(400, "A valid start and end are required for date_range deletion")
+    # In bond mode any start/end values are ignored on purpose: existing
+    # clients send the date filter along with mode="bond", and an explicit
+    # whole-bond deletion must not silently become a range deletion.
     deleted = {table: 0 for table in BOND_TABLES}
     try:
-        connection.execute("BEGIN")
+        # Immediate transaction so a concurrent writer cannot interleave the
+        # counted rows with the deletion.
+        connection.execute("BEGIN IMMEDIATE")
         if payload.mode == "bond":
             for table in DATE_TABLES:
                 deleted[table] = connection.execute(f"SELECT count(*) FROM {table} WHERE bond_code IN ({placeholders})", codes).fetchone()[0]
             deleted["bonds"] = connection.execute(f"DELETE FROM bonds WHERE bond_code IN ({placeholders})", codes).rowcount
         else:
             for table in DATE_TABLES:
-                deleted[table] = connection.execute(f"DELETE FROM {table} WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ?", [*codes, payload.start, payload.end]).rowcount
+                deleted[table] = connection.execute(
+                    f"DELETE FROM {table} WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ?",
+                    [*codes, start.isoformat(), end.isoformat()],
+                ).rowcount
         connection.commit()
     except Exception:
         connection.rollback()
         raise
+    # Dataset mutations invalidate the observatory meta cache.
     request.app.state.meta_cache = None
     return {"status": "ok", "mode": payload.mode, "deleted_rows": deleted}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from backend.app.paths import resolve_resource_path
 
 
 SCHEMA_VERSION = 2
+_WAL_ATTEMPTS = 6
+_WAL_RETRY_DELAY = 0.1
 
 
 class DatabaseCorruptError(RuntimeError):
@@ -38,6 +41,40 @@ def init_database(db_path: Path) -> None:
         connection.commit()
     finally:
         connection.close()
+
+
+def enable_wal(db_path: Path) -> None:
+    """Switch an existing work database to WAL, retrying transient locks.
+
+    This is deliberately separate from :func:`init_database`: cold start copies
+    the bundled fixture byte-for-byte (journal_mode=DELETE) and only the user
+    work database is switched to WAL when the application opens it.  The
+    bundled golden fixture is never passed here.
+    """
+    path = Path(db_path).expanduser().resolve()
+    last_error: Exception | None = None
+    for attempt in range(_WAL_ATTEMPTS):
+        try:
+            connection = sqlite3.connect(path, timeout=5, check_same_thread=False)
+        except sqlite3.DatabaseError as exc:
+            raise DatabaseCorruptError(f"Cannot open SQLite database: {path}") from exc
+        try:
+            connection.execute("PRAGMA busy_timeout=5000")
+            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()
+            if mode and str(mode[0]).lower() == "wal":
+                return
+            last_error = DatabaseCorruptError(
+                f"SQLite refused to enable WAL journal mode for {path}: {mode[0] if mode else 'no result'}"
+            )
+        except sqlite3.OperationalError as exc:
+            last_error = exc
+        finally:
+            connection.close()
+        if attempt + 1 < _WAL_ATTEMPTS:
+            time.sleep(_WAL_RETRY_DELAY * (attempt + 1))
+    if isinstance(last_error, DatabaseCorruptError):
+        raise last_error
+    raise DatabaseCorruptError(f"Cannot enable WAL journal mode for {path}") from last_error
 
 
 def open_connection(db_path: Path, readonly: bool = False, verify: bool = True) -> sqlite3.Connection:
