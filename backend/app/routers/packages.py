@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from backend.app.services.observatory_query import invalidate_basket_cache
 from backend.app.services.package_io import (
     SIZE_LIMITS, PackageError, PackageTooLargeError, _cache, commit_package,
     export_package, preview_package,
@@ -75,7 +76,10 @@ async def preview(request: Request, file: UploadFile = File(...), restore_backup
 def commit(payload: CommitRequest, request: Request):
     try:
         result = commit_package(request.app.state.db_path, payload.preview_token)
+        # A commit writes rows the basket aggregate was built from; drop both
+        # the metadata snapshot and every cached range aggregate.
         request.app.state.meta_cache = None
+        invalidate_basket_cache()
         return result
     except PackageError as exc:
         raise HTTPException(400, str(exc)) from exc

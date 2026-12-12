@@ -58,14 +58,6 @@ _AGGREGATE_BUILD_LOCKS: dict[str, threading.Lock] = {}
 _AGGREGATE_TABLE = "temp.basket_agg"
 
 
-class _AggregateEntry:
-    __slots__ = ("key", "connection")
-
-    def __init__(self, key: tuple, connection: sqlite3.Connection):
-        self.key = key
-        self.connection = connection
-
-
 _AGGREGATE_CACHE: "OrderedDict[str, _AggregateEntry]" = OrderedDict()
 
 
@@ -195,10 +187,10 @@ def _filters(params: dict) -> tuple[str, list]:
 #     back to inline aggregation instead of caching.
 #
 # WAL invalidation: ``PRAGMA data_version`` changes when *another* connection
-# commits, and WAL growth changes the ``-wal`` file size.  The cached key is
-# (db path, data_version, wal size, start, end); a commit (package import or
-# date-range delete) therefore misses the cache on the very next query.  mtime
-# alone is wrong under WAL because a commit can leave the main file untouched.
+# commits.  The cached key is (monitor data_version, file identity, start, end),
+# so a package import or date-range delete misses the cache on the very next
+# query without relying on main-file mtime, which a WAL commit can leave
+# untouched and a reader checkpoint can rewrite without any logical change.
 
 
 def _file_signature(db_path: str) -> tuple[int, int]:
@@ -401,10 +393,6 @@ class _AggregateTooLarge(Exception):
     def __init__(self, rows: int):
         super().__init__(f"range aggregate has {rows} rows")
         self.rows = rows
-
-
-def _entry_data_version(entry: "_AggregateEntry") -> int:
-    return entry.data_version()
 
 
 def _build_lock(db_path: str) -> threading.Lock:

@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.dependencies import database
-from backend.app.services.observatory_query import query_basket
+from backend.app.services.observatory_query import invalidate_basket_cache, query_basket
 
 
 router = APIRouter(prefix="/api/dataset")
@@ -160,6 +160,8 @@ def delete(payload: DeleteRequest, request: Request, connection: Connection = De
     except Exception:
         connection.rollback()
         raise
-    # Dataset mutations invalidate the observatory meta cache.
+    # Dataset mutations invalidate the observatory meta cache and every cached
+    # range aggregate built from the deleted rows.
     request.app.state.meta_cache = None
+    invalidate_basket_cache()
     return {"status": "ok", "mode": payload.mode, "deleted_rows": deleted}
