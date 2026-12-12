@@ -76,9 +76,12 @@ function exportPlots(node,guide) {
   const serialized=serializeSvgWithComputedTheme(root);root.remove();
   download(new Blob([serialized],{type:'image/svg+xml'}),'信用事件行情.svg');
 }
-export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart}){
+export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart,onSelectionItems}){
   const {ids,hidden,start,end}=shared;
+  // Data bounds drive the default window; the published calendar is the wider selectable
+  // envelope so NO_TRADE-only days outside the DM valuation span can still be inspected.
   const {first,last}=meta.observationBounds?.first?meta.observationBounds:meta.calendarBounds;
+  const selectableBounds=meta.calendarBounds?.first?meta.calendarBounds:{first,last};
   const [tenorDate,setTenorDate]=useState(start),[tenorDraft,setTenorDraft]=useState(start),[tenorError,setTenorError]=useState('');
   const [tenorBasis,setTenorBasis]=useState('fixed');
   const [priceHoverDate,setPriceHoverDate]=useState(null);
@@ -167,7 +170,9 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
   const marketDashes=colorMode==='issuer'?solidDashes:issuerDashes.current;
   const requestedIds=visible.map(item=>item.id);
   const selected=requestedIds.join('|');
-  const rangeValid=Boolean(start&&end&&start<=end&&start>=first&&end<=last);
+  // A window is valid when ordered and inside the published calendar, not merely inside the
+  // DM valuation span: an explicitly applied NO_TRADE-only window must still load.
+  const rangeValid=Boolean(start&&end&&start<=end&&start>=selectableBounds.first&&end<=selectableBounds.last);
   const periodIds=visible.filter(item=>item.kind!=='curve').map(item=>item.id);
   const periodSelected=periodIds.join('|');
   const periodKey=JSON.stringify([periodSelected,first,last,start,end]);
@@ -210,12 +215,18 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
     // family until the swap lands), mirroring the result.source gating pattern.
     setResult(prev=>({key,source:adapter,family:quiet?prev.family:benchmark,data:quiet?prev.data:EMPTY,loading:!quiet,error:''}));
     adapter.getSelection({ids:requestedIds,start,end,warmupDays:Math.max(120,volume.window*3,market.maxGap*2),family:benchmark,details,signal:controller.signal}).then(data=>{
-      if(live){loadedRef.current.complete=true;setResult({key,source:adapter,family:benchmark,data,loading:false,error:''});}
+      if(live){
+        loadedRef.current.complete=true;
+        setResult({key,source:adapter,family:benchmark,data,loading:false,error:''});
+        // Publish the richer rows so legend/期限 evidence (term portions and refreshed
+        // post-exercise balances) reflects the served window instead of the static catalog.
+        if(onSelectionItems&&Array.isArray(data?.selectedItems)&&data.selectedItems.length)onSelectionItems(data.selectedItems);
+      }
     }).catch(()=>{
       if(live)setResult({key,source:adapter,family:benchmark,data:EMPTY,loading:false,error:'数据读取失败，请重新选择或调整日期后重试。'});
     });
     return ()=>{live=false;controller.abort()};
-  },[adapter,key,active,retryToken]);
+  },[adapter,key,active,retryToken,onSelectionItems]);
   useEffect(()=>{
     const clear=event=>{if(event.key==='Escape'){setHover(null);setPin(null);setPricePinDate(null);setHoverIssuer(null);setLockedIssuer(null);setHoverBond(null);setFocusedBond(null)}};
     const clearOnBlank=event=>{
@@ -356,7 +367,7 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
     rulerAuditRows(current.data,visible,market,pricePinDate):[],[market,pricePinDate,current.data,current.loading,visible]);
   return <article className="bond-observatory">
     <CoverageBanner alerts={current.data.coverageAlerts}/>
-    <ObservationRange label="行情观察期" value={{start,end}} bounds={{first,last}}
+    <ObservationRange label="行情观察期" value={{start,end}} bounds={{first,last}} selectableBounds={selectableBounds}
       onChange={value=>{resetTenor(value.start);onRange(value)}} onUseDefault={onUseDefault?()=>{resetTenor(defaultStart);onUseDefault()}:undefined}>
       <label>剩余期限基准日<input aria-label="剩余期限基准日" type="text" inputMode="numeric" size="10" maxLength="10" value={tenorDraft} onChange={e=>setTenorDraft(e.target.value)} onBlur={applyTenor} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyTenor()}}}/></label>{tenorError&&<small role="alert">{tenorError}</small>}
     </ObservationRange>

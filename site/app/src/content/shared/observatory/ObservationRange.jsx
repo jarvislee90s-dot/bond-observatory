@@ -1,10 +1,13 @@
 import React,{useEffect,useState} from 'react';
 import {isValidRange,parseDateInput} from './workspaceState.js';
 
-export function ObservationRange({label,value,bounds,onChange,onUseDefault,onReset,applyLabel='应用日期',children}) {
+export function ObservationRange({label,value,bounds,selectableBounds,onChange,onUseDefault,onReset,applyLabel='应用日期',children}) {
   const {start,end}=value;
   const [draft,setDraft]=useState({start,end});
   const [error,setError]=useState('');
+  // Data bounds default the window; selectable bounds only widen validation so a NO_TRADE
+  // window outside the DM valuation span (but inside the published calendar) stays inspectable.
+  const selectable=selectableBounds?.first?selectableBounds:bounds;
   useEffect(()=>{
     setDraft({start,end});
     setError('');
@@ -23,8 +26,8 @@ export function ObservationRange({label,value,bounds,onChange,onUseDefault,onRes
       setError('请输入有效日期，格式为 YYYY-MM-DD 或 YYYYMMDD。');
     } else if(next.start>next.end) {
       setError('开始日期须早于或等于结束日期。');
-    } else if(!isValidRange(next.start,next.end,bounds)) {
-      setError(`可选日期为 ${bounds.first} 至 ${bounds.last}。`);
+    } else if(!isValidRange(next.start,next.end,selectable)) {
+      setError(`可选日期为 ${selectable.first} 至 ${selectable.last}。`);
     } else {
       apply(next);
     }

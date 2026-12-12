@@ -15,6 +15,18 @@ export function DashboardContent({adapter}){
   const mergeItems=useCallback(items=>setSelectedMap(previous=>{
     const next=new Map(previous);for(const item of items||[])if(item?.id)next.set(item.id,item);return next;
   }),[]);
+  // The selection response carries richer catalog rows than the basket query (term portions and
+  // refreshed post-exercise balance evidence). Merging them keeps 行权余额/期限 evidence fresh
+  // without discarding the basket-only liquidity fields.
+  const mergeSelectionItems=useCallback(items=>setSelectedMap(previous=>{
+    const next=new Map(previous);
+    for(const item of items||[]){
+      if(!item?.id)continue;
+      const existing=next.get(item.id);
+      next.set(item.id,existing?{...existing,...item}:item);
+    }
+    return next;
+  }),[]);
   useEffect(()=>{
     let live=true,timer;
     setMeta(null);setMetaError('');
@@ -57,7 +69,7 @@ export function DashboardContent({adapter}){
       <PublicConfig active={route==='config'} adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} onItems={mergeItems} onMembers={onMembers} onToggle={onToggle} onRange={onRange} onReset={onReset}/>
     </section>
     <section data-page="market" hidden={route!=='market'} data-range-start={marketScope.start} data-range-end={marketScope.end}>
-      <Observatory adapter={adapter} meta={meta} selectedMap={selectedMap} shared={marketScope} active={route==='market'} onToggle={onToggle} onRange={setMarketRange} onUseDefault={marketRange?()=>setMarketRange(null):undefined} defaultStart={shared.start}/>
+      <Observatory adapter={adapter} meta={meta} selectedMap={selectedMap} shared={marketScope} active={route==='market'} onToggle={onToggle} onRange={setMarketRange} onUseDefault={marketRange?()=>setMarketRange(null):undefined} defaultStart={shared.start} onSelectionItems={mergeSelectionItems}/>
     </section>
     <section data-page="chips" hidden={route!=='chips'} data-range-start={shared.start} data-range-end={shared.end}>
       <ChipsPanel adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} active={route==='chips'}/>
