@@ -73,33 +73,94 @@ def test_exercise_balance_cross_market_counterexample_ib_calendar_would_shift(tm
         "2026-01-23", "2026-01-26", "2026-01-27", "2026-01-28", "2026-01-29"]
 
 
-def test_basket_turnover_denominator_is_period_end_balance(tmp_path):
+def test_basket_turnover_pct_uses_period_end_denominator_in_both_windows(tmp_path):
+    """Inject one effective exchange daily row inside BOTH windows, then
+    assert the actual API turnoverPct in each window: same numerator,
+    different period-end denominator, therefore different turnoverPct."""
+    import pytest
+
     db = _fresh(tmp_path)
-    conn = open_connection(db, readonly=True)
-    try:
-        end_balance = conn.execute(
-            "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? "
-            "AND trade_date<='2026-11-26' ORDER BY trade_date DESC LIMIT 1", (CODE,),
-        ).fetchone()[0]
-        exercise_balance = conn.execute(
-            "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? "
-            "AND trade_date='2026-01-22'", (CODE,),
-        ).fetchone()[0]
-        full = query_basket(conn, {"ids": [CODE], "sort_start": "2025-01-01",
-                                   "sort_end": "2026-11-26", "page": 1, "page_size": 50})
-        early = query_basket(conn, {"ids": [CODE], "sort_start": "2025-01-01",
-                                    "sort_end": "2026-01-22", "page": 1, "page_size": 50})
-    finally:
-        conn.close()
-    assert end_balance != exercise_balance  # 6.67661 vs 11.0 in golden
+    face = 5.5  # wan, single row below; golden has no SZ exchange rows for CODE
+    conn = sqlite3.connect(db)
+    assert conn.execute(
+        "SELECT count(*) FROM dm_exchange_daily WHERE bond_code=?", (CODE,)).fetchone()[0] == 0
+    conn.execute(
+        "INSERT INTO dm_exchange_daily(bond_code,trade_date,avg_clean_price,face_volume_wan,"
+        "amount_wan,trade_count,source_label,source_json,imported_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        (CODE, "2026-01-22", 100.5, face, 552.75, 1, "DM 日成交均价", "{}", "2026-12-06T00:00:00Z"))
+    conn.commit()
+    # Denominators straight from the (copied) DB, per window end.
+    early_den = conn.execute(
+        "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? "
+        "AND trade_date<='2026-01-22' ORDER BY trade_date DESC LIMIT 1", (CODE,)).fetchone()[0]
+    full_den = conn.execute(
+        "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? "
+        "AND trade_date<='2026-11-26' ORDER BY trade_date DESC LIMIT 1", (CODE,)).fetchone()[0]
+    conn.close()
+    assert early_den == 11.0 and full_den == 6.67661 and early_den != full_den
+    expected_early = face * 100.0 / early_den
+    expected_full = face * 100.0 / full_den
+    assert expected_early != pytest.approx(expected_full)
+
+    headers = {"X-Local-Token": TOKEN, "Origin": "tauri://localhost"}
     with TestClient(create_app(db_path=db, local_token=TOKEN)) as client:
-        headers = {"X-Local-Token": TOKEN, "Origin": "tauri://localhost"}
-        listed = client.post("/api/observatory/basket/query", headers=headers, json={
+        early = client.post("/api/observatory/basket/query", headers=headers, json={
+            "ids": [CODE], "sort_start": "2025-01-01", "sort_end": "2026-01-22"}).json()
+        full = client.post("/api/observatory/basket/query", headers=headers, json={
             "ids": [CODE], "sort_start": "2025-01-01", "sort_end": "2026-11-26"}).json()
-    assert listed["total"] == 1
-    item = listed["items"][0]
-    assert item["code"] == CODE
-    # Denominator contract is observable via the golden balance values:
-    # period-end balance (2026-11-26) differs from exercise-date balance.
-    assert end_balance == 6.67661 and exercise_balance == 11.0
-    assert full["total"] == 1 and early["total"] == 1
+    assert early["total"] == 1 and full["total"] == 1
+    early_pct = early["items"][0]["liquidity"]["turnoverPct"]
+    full_pct = full["items"][0]["liquidity"]["turnoverPct"]
+    assert early["items"][0]["liquidity"]["faceWan"] == pytest.approx(face)
+    assert full["items"][0]["liquidity"]["faceWan"] == pytest.approx(face)
+    assert early_pct == pytest.approx(expected_early)
+    assert full_pct == pytest.approx(expected_full)
+    assert early_pct != pytest.approx(full_pct)
+
+
+def test_write_after_commit_refreshes_basket_and_meta_caches(tmp_path):
+    """Normal write path (HTTP preview+commit) must refresh cached reads:
+    basket search/total and meta facets exposed after commit reflect the
+    newly imported bond's category, not the pre-commit snapshot."""
+    from backend.app.services.package_io import export_package, preview_package
+
+    source = tmp_path / "src.sqlite"
+    shutil.copy2(GOLDEN, source)
+    # Give the imported bond a category absent from the empty target so the
+    # pre-commit facet cache provably lacks it and the post-commit facets
+    # can only appear if the cache was refreshed by the write.
+    probe = sqlite3.connect(source)
+    probe.execute("UPDATE bonds SET category='缓存刷新测试类别' WHERE bond_code='102682614.IB'")
+    probe.commit(); probe.close()
+    pkg = tmp_path / "pack.sqlite"
+    export_package(source, "sqlite", ["102682614.IB"], False, pkg)
+    db = tmp_path / "t.sqlite"
+    from backend.app.db.connection import init_database
+    init_database(db)
+    headers = {"X-Local-Token": TOKEN, "Origin": "tauri://localhost"}
+    app = create_app(db_path=db, local_token=TOKEN)
+    with TestClient(app) as client:
+        meta_before = client.get("/api/observatory/meta", headers=headers).json()
+        listed_before = client.post("/api/observatory/basket/query", headers=headers,
+                                    json={"search": "102682614.IB"}).json()
+        assert listed_before["total"] == 0
+        with pkg.open("rb") as fh:
+            preview = client.post("/api/packages/preview", headers=headers,
+                                  files={"file": ("pack.sqlite", fh, "application/vnd.sqlite3")})
+        assert preview.status_code == 200, preview.text
+        commit = client.post("/api/packages/commit", headers=headers,
+                             json={"preview_token": preview.json()["preview_token"]})
+        assert commit.status_code == 200, commit.text
+        assert commit.json()["inserted_by_table"]["bonds"] == 1
+        listed_after = client.post("/api/observatory/basket/query", headers=headers,
+                                   json={"search": "102682614.IB"}).json()
+        # Cache must have been invalidated by the write: facets/total change.
+        assert listed_after["total"] == 1
+        assert listed_after["items"][0]["code"] == "102682614.IB"
+        assert listed_after["total"] != listed_before["total"]
+        assert "缓存刷新测试类别" not in (meta_before.get("facets", {}).get("categories") or [])
+        assert "缓存刷新测试类别" in (listed_after.get("facets", {}).get("categories") or [])
+        # Meta cache cleared on commit: re-read serves refreshed facets.
+        meta_after = client.get("/api/observatory/meta", headers=headers).json()
+        assert "缓存刷新测试类别" in (meta_after.get("facets", {}).get("categories") or [])
+        assert meta_after["calendarBounds"] == meta_before["calendarBounds"]
