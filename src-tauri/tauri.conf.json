@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Bond Observatory",
+  "version": "2.0.0",
+  "identifier": "com.bondobservatory.desktop",
+  "build": {
+    "frontendDist": "../site/app/dist-local",
+    "devUrl": "http://127.0.0.1:5173/index.local.html",
+    "beforeBuildCommand": "npm run build:local"
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "externalBin": ["binaries/bond-observatory-sidecar"],
+    "icon": ["icons/icon.png"]
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+    },
+    "windows": [{
+      "label": "main",
+      "title": "Bond Observatory",
+      "url": "index.local.html",
+      "width": 1440,
+      "height": 960,
+      "minWidth": 1000,
+      "minHeight": 700,
+      "visible": false
+    }]
+  }
+}
