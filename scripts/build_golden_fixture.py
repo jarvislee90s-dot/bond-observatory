@@ -915,6 +915,20 @@ def verify():
     actual = _sha256_file(DB_PATH)
     if expected != actual:
         errors.append(f"sha256 mismatch: expected {expected}, got {actual}")
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    manifest_codes = set(manifest["mandatory_bonds"]) | set(manifest["extension_bonds"])
+    if codes != manifest_codes:
+        errors.append("bond codes do not exactly match golden_manifest.json")
+    calendar = json.loads(CALENDAR_PATH.read_text(encoding="utf-8"))
+    if calendar.get("version") != "2027-12-31" or set(calendar.get("markets", {})) != {"IB", "SH", "SZ", "BJ"}:
+        errors.append("fallback calendar must cover IB/SH/SZ/BJ through 2027-12-31")
+    else:
+        for market, values in calendar["markets"].items():
+            dates = sorted(values.get("open", []) + values.get("closed", []))
+            if not dates or dates[0] != "2025-01-01" or dates[-1] != "2027-12-31":
+                errors.append(f"fallback calendar bounds invalid for {market}: {dates[0] if dates else 'empty'}..{dates[-1] if dates else 'empty'}")
+            if set(values.get("open", [])) & set(values.get("closed", [])):
+                errors.append(f"fallback calendar open/closed overlap for {market}")
     size = DB_PATH.stat().st_size
     if size > 10 * 1024 * 1024:
         errors.append(f"size {size} > 10 MB")
@@ -927,6 +941,7 @@ def verify():
     with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) as db:
         for t in TABLES_ALL:
             counts[t] = db.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+    print("OK: golden fixture & fallback_calendar verified")
     print("VERIFY OK")
     print(json.dumps({"bond_count": len(codes), "size_bytes": size,
                       "sha256": actual, "table_row_counts": counts,
