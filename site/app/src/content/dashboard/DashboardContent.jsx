@@ -5,7 +5,7 @@ import {PublicConfig,ChipsPanel} from '../shared/observatory/PublicConfig.jsx';
 
 const TOPICS=[['config','公共配置'],['market','行情比较'],['chips','筹码分布']];
 
-export function DashboardContent({adapter}){
+export function DashboardContent({adapter,dataRevision=0}){
   const [meta,setMeta]=useState(null),[metaError,setMetaError]=useState('');
   const [selectedMap,setSelectedMap]=useState(()=>new Map());
   const [shared,setShared]=useState(()=>createSharedState({ids:[],bounds:{first:'',last:''},start:'',end:''}));
@@ -29,15 +29,19 @@ export function DashboardContent({adapter}){
   }),[]);
   useEffect(()=>{
     let live=true,timer;
-    setMeta(null);setMetaError('');
+    // Background writes change only the data/facets; keep the current selection, applied
+    // range and draft while reloading metadata for the same mounted dashboard.
+    setMetaError('');
     async function loadMeta(){
       for(let attempt=0;attempt<60&&live;attempt++){
         try{
           const value=await adapter.getMeta();if(!live)return;
           metaRef.current=value;setMeta(value);mergeItems([...(value.defaultItems||[]),...(value.curveItems||[])]);
           const bounds=value.observationBounds?.first?value.observationBounds:value.calendarBounds;
-          setShared(createSharedState({ids:value.defaultIds||[],bounds,start:bounds?.first||'',end:bounds?.last||''}));
-          setMarketRange(null);return;
+          if(!metaRef.current?.curveFamilies||dataRevision===0){
+            setShared(previous=>previous.ids?.length?previous:createSharedState({ids:value.defaultIds||[],bounds,start:bounds?.first||'',end:bounds?.last||''}));
+          }
+          return;
         }catch(error){
           if(!live)return;
           if(attempt===59){setMetaError(error.message||'元数据读取失败');return}
@@ -47,7 +51,7 @@ export function DashboardContent({adapter}){
     }
     loadMeta();
     return()=>{live=false;clearTimeout(timer)};
-  },[adapter,mergeItems]);
+  },[adapter,mergeItems,dataRevision]);
   useEffect(()=>{
     const sync=()=>setRoute(routeFor(globalThis.location?.hash));
     globalThis.addEventListener?.('hashchange',sync);return()=>globalThis.removeEventListener?.('hashchange',sync);
@@ -66,13 +70,13 @@ export function DashboardContent({adapter}){
   return <>
     <nav className="bo-topics" data-nav="topics" aria-label="专题导航">{TOPICS.map(([key,label])=><a key={key} href={`#/${key}`} data-route={key} aria-current={route===key?'page':undefined}>{label}</a>)}</nav>
     <section data-page="config" hidden={route!=='config'} data-range-start={shared.start} data-range-end={shared.end}>
-      <PublicConfig active={route==='config'} adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} onItems={mergeItems} onMembers={onMembers} onToggle={onToggle} onRange={onRange} onReset={onReset}/>
+      <PublicConfig active={route==='config'} adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} onItems={mergeItems} onMembers={onMembers} onToggle={onToggle} onRange={onRange} onReset={onReset} dataRevision={dataRevision}/>
     </section>
     <section data-page="market" hidden={route!=='market'} data-range-start={marketScope.start} data-range-end={marketScope.end}>
-      <Observatory adapter={adapter} meta={meta} selectedMap={selectedMap} shared={marketScope} active={route==='market'} onToggle={onToggle} onRange={setMarketRange} onUseDefault={marketRange?()=>setMarketRange(null):undefined} defaultStart={shared.start} onSelectionItems={mergeSelectionItems}/>
+      <Observatory adapter={adapter} meta={meta} selectedMap={selectedMap} shared={marketScope} active={route==='market'} onToggle={onToggle} onRange={setMarketRange} onUseDefault={marketRange?()=>setMarketRange(null):undefined} defaultStart={shared.start} onSelectionItems={mergeSelectionItems} dataRevision={dataRevision}/>
     </section>
     <section data-page="chips" hidden={route!=='chips'} data-range-start={shared.start} data-range-end={shared.end}>
-      <ChipsPanel adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} active={route==='chips'}/>
+      <ChipsPanel adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} active={route==='chips'} dataRevision={dataRevision}/>
     </section>
   </>;
 }

@@ -76,7 +76,7 @@ function exportPlots(node,guide) {
   const serialized=serializeSvgWithComputedTheme(root);root.remove();
   download(new Blob([serialized],{type:'image/svg+xml'}),'信用事件行情.svg');
 }
-export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart,onSelectionItems}){
+export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart,onSelectionItems,dataRevision=0}){
   const {ids,hidden,start,end}=shared;
   // Data bounds drive the default window; the published calendar is the wider selectable
   // envelope so NO_TRADE-only days outside the DM valuation span can still be inspected.
@@ -175,7 +175,7 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
   const rangeValid=Boolean(start&&end&&start<=end&&start>=selectableBounds.first&&end<=selectableBounds.last);
   const periodIds=visible.filter(item=>item.kind!=='curve').map(item=>item.id);
   const periodSelected=periodIds.join('|');
-  const periodKey=JSON.stringify([periodSelected,first,last,start,end]);
+  const periodKey=JSON.stringify([periodSelected,first,last,start,end,dataRevision]);
   useEffect(()=>{
     if(!active||!periodApplied||volume.metric==='relative'||!periodIds.length)return;
     let live=true; const controller=new AbortController();
@@ -185,7 +185,7 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
   },[adapter,active,periodKey,periodApplied,volume.metric]);
   const benchmark=market.metric==='spread'?market.family||undefined:undefined;
   const details=market.showTrades&&(market.mode!=='median'||market.metric==='spread');
-  const baseKey=JSON.stringify([selected,start,end,market.maxGap,volume.window,rangeValid,details]);
+  const baseKey=JSON.stringify([selected,start,end,market.maxGap,volume.window,rangeValid,details,dataRevision]);
   const key=JSON.stringify([baseKey,benchmark]);
   useEffect(()=>{
     setSourceStatus('');
@@ -385,7 +385,7 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
         {market.metric==='spread'&&<p className="bo-small">利差使用同日基准及来源期限；日期推算期限会标明。</p>}
         <div className="bo-mode" role="group" aria-label="成交图形">
           {[['scatter','散点'],['box','箱线'],['median','中位数']].map(([mode,label])=>
-            <button key={mode} type="button" aria-pressed={market.mode===mode} onClick={()=>marketSet('mode',mode)}>{label}</button>)}
+            <button key={mode} type="button" className="btn small" aria-pressed={market.mode===mode} onClick={()=>marketSet('mode',mode)}>{label}</button>)}
         </div>
         {market.mode==='box'&&<Select label="箱线周期" value={market.period} onChange={value=>marketSet('period',value)} options={[['day','日'],['week','周'],['month','月']]}/>}
         <Check label="成交及成交日汇总" checked={market.showTrades} onChange={v=>marketSet('showTrades',v)}/>
@@ -393,9 +393,9 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
         <Check label="成交中位数插值" checked={market.interpolate} onChange={v=>marketSet('interpolate',v)}/>
         {market.interpolate&&<label>最大缺口（日）<input type="number" min="1" max="250" value={market.maxGap} onChange={e=>marketSet('maxGap',Math.min(250,Math.max(1,Math.trunc(+e.target.value))))}/></label>}
         {market.interpolate&&<p className="bo-small">同口径成交中位数连线。历史条款待核时显示参考线，遇到条款变更或超出最大缺口时断开。</p>}
-        <button type="button" disabled={current.loading||!!current.error||!rangeValid||!visible.length} onClick={()=>exportPlots(plotRef.current,date?{date,x:scale.x(date)}:null)}>导出 SVG</button>
-        <button type="button" disabled={!displayRows.length||current.loading||!!current.error} onClick={()=>exportRows(displayRows)}>导出图中数据 CSV</button>
-        <button type="button" aria-expanded={detailOpen} onClick={()=>setDetailOpen(open=>!open)}>{detailOpen?'收起逐笔明细':'查看逐笔明细'}</button>
+        <button type="button" className="btn" disabled={current.loading||!!current.error||!rangeValid||!visible.length} onClick={()=>exportPlots(plotRef.current,date?{date,x:scale.x(date)}:null)}>导出 SVG</button>
+        <button type="button" className="btn" disabled={!displayRows.length||current.loading||!!current.error} onClick={()=>exportRows(displayRows)}>导出图中数据 CSV</button>
+        <button type="button" className="btn" aria-expanded={detailOpen} aria-controls="trade-detail-panel" onClick={()=>setDetailOpen(open=>!open)}>{detailOpen?'收起逐笔明细':'查看逐笔明细'}</button>
         {sourceStatus&&<p role="status">{sourceStatus}</p>}
       </section>
       <section className="bo-chart" ref={marketRef}><Legend colorMode={colorMode} onColorMode={setColorMode} onHoverBond={setHoverBond} onFocusBond={setFocusedBond} groups={legendCards} colors={marketColors} dashes={marketDashes} date={legendTenorDate} series={series} activeGroup={activeGroup} onHoverGroup={setHoverIssuer} onToggleGroup={toggleIssuer} shapes={marketShapes} mode={legendMode} onMode={value=>{setLegendMode(value);setHoverIssuer(null);setLockedIssuer(null);setHoverBond(null);setFocusedBond(null)}} definitions={legendDefinitions} onDefinitions={setLegendDefinitions} issuers={issuers}
@@ -406,10 +406,10 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
           <line x1={guideX} x2={guideX} y1="0" y2={guideBox.height} stroke="var(--chart-guide)" strokeWidth=".8" strokeDasharray="3 4" opacity=".5"/>
         </svg>}
       </section>
-      <section className="bo-volume-toggle"><button type="button" aria-expanded={volumeOpen} onClick={()=>setVolumeOpen(open=>!open)}>{volumeOpen?'折叠量能':'展开量能'}</button></section>
+      <section className="bo-volume-toggle"><button type="button" className="btn" aria-expanded={volumeOpen} onClick={()=>setVolumeOpen(open=>!open)}>{volumeOpen?'折叠量能':'展开量能'}</button></section>
       {volumeOpen&&<><section className="bo-settings bo-volume-settings"><h3>量能设置</h3>
         <Select aria="量能指标" label="指标" value={volume.metric} onChange={value=>volumeSet('metric',value)} options={[['turnover','换手率'],['face','成交面额'],['relative','相对放量']]}/>
-        {volume.metric!=='relative'&&<><label>基准日<input type="date" value={periodDraft.anchor} min={first} max={last} onChange={e=>setPeriodDraft(p=>({...p,anchor:e.target.value}))}/></label><label>周期（交易日）<input type="number" min="-365" max="365" step="1" value={periodDraft.period} onChange={e=>setPeriodDraft(p=>({...p,period:e.target.value}))}/></label><button type="button" onClick={applyPeriod}>应用</button><button type="button" onClick={resetPeriod}>重置</button>{(periodError||periodData.error||periodResult?.reason)&&<small role="status">{periodError||periodData.error||periodResult?.reason}</small>}</>}
+        {volume.metric!=='relative'&&<><label>基准日<input aria-label="量能基准日" type="text" inputMode="numeric" size="10" maxLength="10" placeholder="YYYY-MM-DD" value={periodDraft.anchor} onChange={e=>setPeriodDraft(p=>({...p,anchor:e.target.value}))}/></label><label>周期（交易日）<input type="number" min="-365" max="365" step="1" value={periodDraft.period} onChange={e=>setPeriodDraft(p=>({...p,period:e.target.value}))}/></label><button type="button" className="btn primary" onClick={applyPeriod}>应用</button><button type="button" className="btn" onClick={resetPeriod}>重置</button>{(periodError||periodData.error||periodResult?.reason)&&<small role="status">{periodError||periodData.error||periodResult?.reason}</small>}</>}
         {volume.metric!=='relative'&&<Select label="分行" value={volume.stacked?'issuer':'bond'} onChange={value=>volumeSet('stacked',value==='issuer')} options={[['bond','按券'],['issuer','按主体堆积']]}/>}
         {volume.metric==='turnover'&&volume.stacked&&<small>各券面额除以主体同日存续规模。多日周期累计每日主体换手率。</small>}
         <small>各卡片按当前区间的最大显示值独立缩放。</small>
@@ -417,7 +417,7 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
         {volume.metric==='relative'&&<Select label="基期模式" value={volume.baselineMode} onChange={v=>volumeSet('baselineMode',v)} options={[["strict","严格基期"],["valid","有效观测"]]}/>}
         {volume.metric==='relative'&&<label>此前交易日<input type="number" min="1" max="60" value={volume.window} onChange={e=>volumeSet('window',Math.min(60,Math.max(1,Math.trunc(+e.target.value))))}/></label>}
         <Check label={periodApplied&&Math.abs(periodApplied.period)!==1&&volume.metric!=='relative'?'MA5（5 期）':'MA5'} checked={volume.ma5} onChange={v=>volumeSet('ma5',v)}/><Check label={periodApplied&&Math.abs(periodApplied.period)!==1&&volume.metric!=='relative'?'MA10（10 期）':'MA10'} checked={volume.ma10} onChange={v=>volumeSet('ma10',v)}/>
-        {pin&&<button type="button" onClick={()=>{setPin(null);setHover(null)}}>解除日期锁定</button>}
+        {pin&&<button type="button" className="btn" onClick={()=>{setPin(null);setHover(null)}}>解除日期锁定</button>}
       </section>
       <VolumePane ma5={volume.ma5} ma10={volume.ma10} lanes={orderedLanes} onReorder={reorderVolume} onMove={(id,index)=>{const target=orderedLanes[index];if(target)reorderVolume(id,target.id)}} scale={scale} colors={colors.current} unit={activeVolumeUnit} scrollRef={volumeScrollRef}
         onHover={next=>{if(!pin)setHover(next)}} onLeave={()=>setHover(null)} onScroll={()=>{if(!pin)setHover(null);measureGuide()}}
@@ -444,7 +444,7 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
           <td>{Number.isFinite(cell.value)?cell.value.toFixed(4)+' BP'+(cell.status==='estimated'?' · 估算':''):'缺失'}</td>
         </tr>))}</tbody></table></div></details>}
     </section>}
-    {detailOpen&&<PaginatedTradeDetails adapter={adapter} members={visible} start={start} end={end} onExport={exportRows}/>}
+    {detailOpen&&<div id="trade-detail-panel"><PaginatedTradeDetails adapter={adapter} members={visible} start={start} end={end} onExport={exportRows}/></div>}
       </div>
     </ObservatoryFrame>
     <SourceDrawer open={sourceDrawer.open} rows={sourceDrawer.rows} onClose={()=>setSourceDrawer(previous=>({...previous,open:false}))}/>

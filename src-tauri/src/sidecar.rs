@@ -142,12 +142,15 @@ pub fn show_when_healthy(app: AppHandle) {
             if local_request(port, "GET", "/api/health", &token)
                 && local_request(port, "GET", "/api/observatory/meta", &token) {
                 if let Some(window) = app.get_webview_window("main") { let _ = window.show(); }
-                #[cfg(target_os = "macos")]
+                // Reviewer diagnostics only: a release build never executes an externally
+                // supplied script, and only a debug macOS build runs the screenshot hook.
+                #[cfg(all(target_os = "macos", debug_assertions))]
                 if let Ok(path) = std::env::var("BOND_OBS_SELF_SCREENSHOT") {
                     let app_handle = app.clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_secs(2));
-                        crate::snapshot::capture_own_webview(&app_handle, path);
+                        let script = std::env::var("BOND_OBS_SNAPSHOT_SCRIPT").ok();
+                        crate::snapshot::capture_own_webview(&app_handle, path, script);
                     });
                 }
                 return;

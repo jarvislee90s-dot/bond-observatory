@@ -30,10 +30,13 @@ class DmApiClient:
     def close(self):
         self.http.close()
 
-    def search(self, query):
+    def search(self, query, page_size=5):
+        # ``page_size`` is passed through deliberately: the settings/import UI asks for up
+        # to 200 hits, while the historical CLI keeps its original 5. The endpoint has no
+        # pagination cursor, so callers must treat the returned count as a bounded page.
         return self.post(
             SEARCH_PATH,
-            {"keyword": query, "pageSize": 5, "searchScopes": [2, 3, 1, 8, 9]},
+            {"keyword": query, "pageSize": page_size, "searchScopes": [2, 3, 1, 8, 9]},
         )
 
     def post(self, path, body):

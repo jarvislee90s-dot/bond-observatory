@@ -128,7 +128,16 @@ def test_verify_only_cli_and_cold_start_bootstrap(tmp_path):
         for table in tables:
             expected = golden.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall()
             actual = connection.execute(f"SELECT * FROM {table} ORDER BY {orders[table]}").fetchall()
-            assert actual == expected, table
+            if table == "historical_outstanding":
+                # A confirmed fresh copy of the frozen sample is converted once at first
+                # app open (万元); the bundled fixture keeps its protected legacy bytes.
+                assert len(actual) == len(expected)
+                assert all("已换算" in row[4] or "DM" in row[4] for row in actual)
+                assert connection.execute(
+                    "SELECT value FROM schema_meta WHERE key='balance_unit_version'"
+                ).fetchone()[0] == "wan_v2"
+            else:
+                assert actual == expected, table
     golden.close()
     # An existing valid user database is never replaced by the fixture.
     with sqlite3.connect(target) as connection:

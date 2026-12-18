@@ -6,6 +6,13 @@ import {PaginatedTradeDetails} from './TradeDetails.jsx';
 
 const DAY=86400000;
 const day=date=>Math.round(Date.parse(date)/DAY);
+/** A range input needs a numeric value even while the text draft is incomplete or invalid. */
+function sliderValue(value,bounds) {
+  const parsed=parseDraft(value);
+  const first=Date.parse(bounds.first), last=Date.parse(bounds.last);
+  if(parsed===null||!Number.isFinite(first)||!Number.isFinite(last))return day(bounds.first);
+  return Math.round(Math.min(Math.max(parsed,first),last)/DAY);
+}
 const date=value=>new Date(Number(value)*DAY).toISOString().slice(0,10);
 const colors=Array.from({length:8},(_,index)=>`var(--chart-${index+1})`);
 function ChipDetails({rows,members,start,end,adapter}) {
@@ -59,17 +66,42 @@ function SingleChart({rows,bins,dates}) {
       <text x="55" y="315" fontSize="10">{dates[0]}</text><text x="570" y="315" textAnchor="end" fontSize="10">{dates.at(-1)}</text>
     </svg></div></div></>;
 }
+/** Dates and sliders are two views of ONE draft: typing a start then dragging the end
+ *  slider must not overwrite the typed start (spec §4 "与日期草稿同步"). The applied
+ *  value only changes when the user submits. */
+/** Accepts YYYY-MM-DD and YYYYMMDD (the input parser in workspaceState does the same);
+ *  returns null for empty or in-progress text instead of throwing. */
+function parseDraft(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  const iso = /^\d{8}$/.test(text) ? `${text.slice(0,4)}-${text.slice(4,6)}-${text.slice(6)}` : text;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const parsed = new Date(`${iso}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10) === iso ? parsed.getTime() : null;
+}
+
 function WindowControl({value,bounds,onChange,onUseDefault,label}) {
   const {start,end}=value;
+  const [draft,setDraft]=useState({start,end});
+  useEffect(()=>{setDraft({start,end})},[start,end]);
+  // Mid-edit drafts can be empty or malformed (e.g. "2026102"); dragging a slider must not
+  // produce an invalid Date, so a non-parsable side falls back to the other side's day.
+  const clamp=next=>{
+    const a=parseDraft(next.start), b=parseDraft(next.end);
+    if(a===null&&b===null)return next;
+    if(a===null)return {start:next.end,end:next.end};
+    if(b===null)return {start:next.start,end:next.start};
+    return {start:a<=b?next.start:next.end,end:b>=a?next.end:next.start};
+  };
   return <fieldset className="bo-chip-window"><legend>{label}</legend>
-    <ObservationRange label={label} value={value} bounds={bounds} onChange={onChange} onUseDefault={onUseDefault}/>
+    <ObservationRange label={label} value={value} bounds={bounds} onChange={onChange} onUseDefault={onUseDefault} draftOverride={{value:draft,onChange:setDraft}}/>
     <div className="bo-chip-window-controls">
-      <label>开始 {start}<input aria-label={`${label}开始滑块`} type="range" min={day(bounds.first)} max={day(bounds.last)} value={day(start)} onChange={e=>onChange({start:date(Math.min(Number(e.target.value),day(end))),end})}/></label>
-      <label>结束 {end}<input aria-label={`${label}结束滑块`} type="range" min={day(bounds.first)} max={day(bounds.last)} value={day(end)} onChange={e=>onChange({start,end:date(Math.max(Number(e.target.value),day(start)))})}/></label>
+      <label>开始 {draft.start}<input aria-label={`${label}开始滑块`} type="range" min={day(bounds.first)} max={day(bounds.last)} value={sliderValue(draft.start,bounds)} onChange={e=>setDraft(previous=>{const endDay=sliderValue(previous.end,bounds);return clamp({...previous,start:date(Math.min(Number(e.target.value),endDay))})})}/></label>
+      <label>结束 {draft.end}<input aria-label={`${label}结束滑块`} type="range" min={day(bounds.first)} max={day(bounds.last)} value={sliderValue(draft.end,bounds)} onChange={e=>setDraft(previous=>{const startDay=sliderValue(previous.start,bounds);return clamp({...previous,end:date(Math.max(Number(e.target.value),startDay))})})}/></label>
     </div>
   </fieldset>;
 }
-export function ChipsPanel({adapter,meta,selectedMap,shared,active:panelActive=true}){
+export function ChipsPanel({adapter,meta,selectedMap,shared,active:panelActive=true,dataRevision=0}){
   const rawBounds=meta.observationBounds?.first?meta.observationBounds:meta.calendarBounds;
   const bounds=rawBounds.first&&rawBounds.last?rawBounds:{first:'2000-01-01',last:'2000-01-01'};
   const sharedWindow=shared.start&&shared.end?shared:{start:bounds.first,end:bounds.last};
@@ -87,7 +119,7 @@ export function ChipsPanel({adapter,meta,selectedMap,shared,active:panelActive=t
   const visibleWindows=mode==='groups'&&groupWindows.length?groupWindows:[w];
   const loadStart=visibleWindows.map(window=>window.start).sort()[0];
   const loadEnd=visibleWindows.map(window=>window.end).sort().at(-1);
-  const requestKey=JSON.stringify([ids,loadStart,loadEnd]);
+  const requestKey=JSON.stringify([ids,loadStart,loadEnd,dataRevision]);
   const current=loaded?.adapter===adapter&&loaded.key===requestKey?loaded:null;
   const data=current?.data, error=current?.error;
   useEffect(()=>{
@@ -113,12 +145,12 @@ export function ChipsPanel({adapter,meta,selectedMap,shared,active:panelActive=t
   const updateGroup=(key,patch)=>setGroups(gs=>gs.map(g=>g.key===key?{...g,...patch}:g));
   return <section className="bo-chips" aria-label="筹码分布"><section className="bo-block"><h3>筹码分布</h3>
     <p>按同源的日成交均价和成交面额分档。DM 逐笔汇总与 Wind 日度近似各自标注来源。</p>
-    <ul className="bo-chip-list">{bonds.map(b=><li key={b.id} data-chip-id={b.id}><button type="button" aria-pressed={active===b.id} onClick={()=>{setSelected(b.id);setMode('single')}}>{b.name} <small>{b.code}</small></button></li>)}</ul>
+    <ul className="bo-chip-list">{bonds.map(b=><li key={b.id} data-chip-id={b.id}><button type="button" className="btn small" aria-pressed={active===b.id} onClick={()=>{setSelected(b.id);setMode('single')}}>{b.name} <small>{b.code}</small></button></li>)}</ul>
     {!bonds.length&&<p data-empty="chips">比较篮中没有债券；请在公共配置中移入债券。</p>}
     {ids!=='[]'&&!data&&!error&&<p>正在加载筹码数据…</p>}{error&&<p role="alert">数据加载失败：{error}</p>}
     {bonds.length>0&&<>{data&&<p>已加载区间：{loadStart} 至 {loadEnd}（含两端）；可配对 {days.length} 个券日。</p>}
       <p>收益率模式暂不可用：当前日成交均价和面额数据未提供可配对的成交收益率，独立估值不能替代成交收益率。</p>
-      <div className="bo-controls"><button type="button" aria-pressed={mode==='single'} onClick={()=>setMode('single')}>单券</button><button type="button" aria-pressed={mode==='groups'} onClick={()=>setMode('groups')}>分组比较</button>
+      <div className="bo-controls"><div className="seg" role="group" aria-label="筹码比较模式"><button type="button" aria-pressed={mode==='single'} onClick={()=>setMode('single')}>单券</button><button type="button" aria-pressed={mode==='groups'} onClick={()=>setMode('groups')}>分组比较</button></div>
       <label>手动档宽（留空自动） <input type="number" min="0.001" step="any" value={width} onChange={e=>setWidth(e.target.value)}/></label></div>
       {width!==''&&!(binWidth>0)&&<p role="alert">档宽必须大于零。</p>}
       {mode==='single'?<><WindowControl label="单券分析窗口" value={w} bounds={bounds} onChange={setSingleWindow}
@@ -129,14 +161,14 @@ export function ChipsPanel({adapter,meta,selectedMap,shared,active:panelActive=t
         </div>)}
         {data&&<ChipDetails rows={rows} members={bonds.filter(b=>b.id===active)} start={w.start} end={w.end} adapter={adapter}/>}
       </>:<>
-        <button type="button" onClick={()=>{setGroups(gs=>[...gs,{key:nextKey,ids:[],window:comparisonWindow}]);setNextKey(n=>n+1)}}>增加组</button>
+        <button type="button" className="btn" onClick={()=>{setGroups(gs=>[...gs,{key:nextKey,ids:[],window:comparisonWindow}]);setNextKey(n=>n+1)}}>增加组</button>
         <fieldset className="bo-chip-window"><legend>多图比较观察期</legend>
           <ObservationRange label="多图比较观察期" value={comparisonWindow||shared} bounds={bounds} applyLabel="应用到所有分组"
             onChange={window=>{setComparisonWindow(window);setGroups(gs=>gs.map(group=>({...group,window})));}}/>
         </fieldset>
         <p>各组共用价格档位，面额按各组自身刻度显示；同档按债券堆积，单位：万元。</p>
         {count>1000&&<p role="alert">档位超过 1000 个，请增大手动档宽。</p>}
-        <div style={{display:'flex',flexWrap:'wrap',gap:16,alignItems:'start'}}>{groupData.map((g,index)=>{const max=chipExtent(groupBins[index],'total').max, groupMax=Number.isFinite(max)?max:0; return <section key={g.key} className="bo-block" style={{flex:'1 1 480px',minWidth:0,overflowX:'auto'}} data-chip-group={g.key}><h4>组 {index+1} <button type="button" onClick={()=>setGroups(gs=>gs.filter(x=>x.key!==g.key))}>删除组</button></h4>
+        <div style={{display:'flex',flexWrap:'wrap',gap:16,alignItems:'start'}}>{groupData.map((g,index)=>{const max=chipExtent(groupBins[index],'total').max, groupMax=Number.isFinite(max)?max:0; return <section key={g.key} className="bo-block" style={{flex:'1 1 480px',minWidth:0,overflowX:'auto'}} data-chip-group={g.key}><h4>组 {index+1} <button type="button" className="btn small danger" onClick={()=>setGroups(gs=>gs.filter(x=>x.key!==g.key))}>删除组</button></h4>
           <WindowControl label={`组 ${index+1}窗口`} value={g} bounds={bounds} onChange={window=>updateGroup(g.key,{window})}
             onUseDefault={g.window?()=>updateGroup(g.key,{window:null}):undefined}/>
           <div>{bonds.map((b,i)=><label key={b.id} style={{marginRight:12}}><input type="checkbox" checked={g.ids.includes(b.id)} onChange={e=>updateGroup(g.key,{ids:e.target.checked?[...g.ids,b.id]:g.ids.filter(id=>id!==b.id)})}/><span style={{color:colors[i%colors.length]}}>■</span> {b.name} {b.code}</label>)}</div>

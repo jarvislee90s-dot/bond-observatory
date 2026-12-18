@@ -529,9 +529,19 @@ def _extract_valuations(codes, shards, bundles):
 def _extract_daily_and_outstanding(codes, shards):
     """Split release dailySummary + quantities into the 3 daily tables.
 
+    HISTORICAL CONSTRAINTS -- do NOT reuse this helper for newly collected live data:
+    the legacy release shard ``quantities.balance`` came from the old pipeline's
+    ``historical_outstanding`` metric (which had already applied the Wind-raw balance
+    at 亿元 scale and then normalized by 10000), so dividing again here left the
+    protected golden fixture storing raw 亿元 magnitudes under ``outstanding_wan``
+    (e.g. 149358.SZ 6.67661, 232480007.IB 300.0).  That fixture is frozen and its
+    SHA-256 is protected.  New live collection uses ``wind_base.convert_yi_to_wan``
+    exactly once and writes true 万元; the two inputs are intentionally distinguished.
+
     Units: quantities.amount is in YUAN -> amount_wan = amount / 10000.
-    quantities.face is already in WAN. quantities.balance is in YUAN ->
-    outstanding_wan = balance / 10000.
+    quantities.face is already in WAN. quantities.balance is in legacy YUAN-like
+    input -> historical boolean ``outstanding_wan = balance / 10000`` only for the
+    frozen legacy release path.
     """
     daily = defaultdict(dict)   # code -> date -> record
     exchange = defaultdict(list)

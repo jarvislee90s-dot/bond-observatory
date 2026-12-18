@@ -1,9 +1,11 @@
 import React,{useEffect,useState} from 'react';
 import {isValidRange,parseDateInput} from './workspaceState.js';
 
-export function ObservationRange({label,value,bounds,selectableBounds,onChange,onUseDefault,onReset,applyLabel='应用日期',children}) {
+export function ObservationRange({label,value,bounds,selectableBounds,onChange,onUseDefault,onReset,applyLabel='应用日期',children,draftOverride}) {
   const {start,end}=value;
-  const [draft,setDraft]=useState({start,end});
+  const [internal,setInternal]=useState({start,end});
+  const draft=draftOverride?.value??internal;
+  const setDraft=draftOverride?.onChange??setInternal;
   const [error,setError]=useState('');
   // Data bounds default the window; selectable bounds only widen validation so a NO_TRADE
   // window outside the DM valuation span (but inside the published calendar) stays inspectable.

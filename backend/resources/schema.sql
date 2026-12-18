@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS import_plans (
   total_bonds INTEGER NOT NULL DEFAULT 0,
   completed_bonds INTEGER NOT NULL DEFAULT 0,
   failed_bonds INTEGER NOT NULL DEFAULT 0,
+  input_outcomes_json TEXT,
+  summary_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

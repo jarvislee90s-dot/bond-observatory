@@ -15,6 +15,7 @@ from backend.app.db.connection import (
     open_connection,
 )
 from backend.app.paths import DATABASE_FILENAME, get_data_dir, resolve_resource_path
+from backend.app.services import balance_units
 
 
 # Two-phase cold start: ``bootstrap_cold_start`` copies the bundled fixture
@@ -158,6 +159,10 @@ def bootstrap_cold_start(data_dir: Path | None = None) -> Path:
             # Another contender published first; its file was complete before
             # the link became visible, so validate and share it.
             _validate_published(target)
+        # The newly published file is a byte-identical frozen-sample copy.  Record
+        # provenance next to it so the first application open can apply the versioned
+        # unit conversion once; pre-existing user databases never get this marker.
+        balance_units.write_cold_start_provenance(target, digest)
     finally:
         temporary.unlink(missing_ok=True)
     return target

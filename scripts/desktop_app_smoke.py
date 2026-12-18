@@ -128,6 +128,45 @@ def kill_own_group(pid: int) -> None:
         pass
 
 
+def capture_window(pid: int, target: Path, log_path: Path) -> None:
+    """Capture the launched window with the OS, not with app-side script execution.
+
+    `screencapture -l <windowid>` needs the CoreGraphics window id, which is resolved here
+    by pid so no other window of the desktop can be captured by accident.
+    """
+    script = r"""
+import sys
+from Quartz import CGWindowListCopyWindowInfo, kCGWindowListOptionAll, kCGWindowOwnerPID, kCGNullWindowID
+pid = int(sys.argv[1])
+for window in CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID):
+    if window.get(kCGWindowOwnerPID) == pid and window.get('kCGWindowLayer', 1) == 0:
+        print(int(window['kCGWindowNumber']))
+        break
+"""
+    deadline = time.monotonic() + 20
+    last_error = "no window id"
+    while time.monotonic() < deadline:
+        try:
+            result = subprocess.run([sys.executable, "-c", script, str(pid)],
+                                    capture_output=True, text=True, timeout=10)
+            window_id = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+            if window_id.isdigit():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.unlink(missing_ok=True)
+                capture = subprocess.run(["screencapture", "-x", "-o", "-l", window_id, str(target)],
+                                         capture_output=True, text=True)
+                if capture.returncode == 0 and target.exists() and target.stat().st_size > 0:
+                    print(f"SELF_CAPTURE_OK={{\"path\":\"{target}\",\"bytes\":{target.stat().st_size},\"method\":\"screencapture\"}}", flush=True)
+                    return
+                last_error = capture.stderr.strip() or "screencapture produced no file"
+            else:
+                last_error = result.stderr.strip() or "window id not found"
+        except Exception as exc:  # pragma: no cover - platform tooling
+            last_error = str(exc)
+        time.sleep(0.4)
+    raise RuntimeError(f"External window capture failed ({last_error}); see {log_path}")
+
+
 def run(app: Path, count: int, screenshot: Path | None = None) -> dict:
     if platform.system() != "Darwin":
         raise RuntimeError("Packaged .app smoke testing currently requires macOS")
@@ -147,8 +186,8 @@ def run(app: Path, count: int, screenshot: Path | None = None) -> dict:
         for index in range(count):
             started = time.monotonic()
             run_environment = environment.copy()
-            if index == 0 and screenshot:
-                run_environment["BOND_OBS_SELF_SCREENSHOT"] = str(screenshot)
+            # Release builds intentionally cannot execute a webview self-capture hook, so the
+            # screenshot is taken by the OS (window id) instead of asking the app to do it.
             process = subprocess.Popen([str(executable)], env=run_environment, stdout=log,
                                        stderr=subprocess.STDOUT, start_new_session=True)
             launched = list(sidecar_pids(process.pid, prefix))
@@ -174,13 +213,7 @@ def run(app: Path, count: int, screenshot: Path | None = None) -> dict:
                 time.sleep(0.5)  # allow Tauri to reveal the window after its own health handshake
                 known_sidecars.update(sidecar_pids(process.pid, prefix))
                 if index == 0 and screenshot:
-                    deadline_capture = time.monotonic() + 20
-                    while not screenshot.exists() and time.monotonic() < deadline_capture:
-                        time.sleep(0.1)
-                    if not screenshot.exists():
-                        raise RuntimeError(f"Self webview snapshot was not created; see {log_path}")
-                    subprocess.run(["sips", "-Z", "1600", str(screenshot)], capture_output=True, check=True)
-                    print(f"SELF_CAPTURE_OK={{\"path\":\"{screenshot}\",\"bytes\":{screenshot.stat().st_size}}}", flush=True)
+                    capture_window(process.pid, screenshot, log_path)
 
                 quit_started = time.monotonic()
                 verdict = ""

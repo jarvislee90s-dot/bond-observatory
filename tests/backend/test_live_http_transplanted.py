@@ -144,6 +144,11 @@ def test_live_68_conflicts_truncated_and_local_values_kept(golden_db, tmp_path):
     local = conn.execute("SELECT * FROM dm_valuations WHERE bond_code='232480005.IB' ORDER BY trade_date LIMIT 68").fetchall()
     conn.close()
     assert len(local) == 68
+    # First open of a confirmed frozen-sample copy converts its legacy balance rows once
+    # (万元). Export after that conversion so the 68 valuation conflicts are the only
+    # differences between package and local library.
+    from backend.app.services import balance_units
+    balance_units.maybe_convert_frozen_copy(golden_db)
     from backend.app.services.package_io import export_package
     pkg = tmp_path / "conf.sqlite"
     export_package(golden_db, "sqlite", ["232480005.IB"], False, pkg)

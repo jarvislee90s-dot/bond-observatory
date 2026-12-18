@@ -12,7 +12,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from backend.app.dependencies import database
-from backend.app.services.observatory_query import invalidate_basket_cache, query_basket
+from backend.app.services.observatory_query import (
+    invalidate_basket_cache, query_basket, query_basket_codes,
+)
 
 
 router = APIRouter(prefix="/api/dataset")
@@ -20,6 +22,9 @@ BOND_TABLES = {"bonds", "dm_valuations", "dm_trades", "wind_interbank_daily", "d
 PUBLIC_TABLES = {"market_calendar", "curve_registry", "benchmark_curves"}
 DATE_TABLES = BOND_TABLES - {"bonds"}
 FORMULA = re.compile(r"^[=+\-@\t\r]")
+# Upper bound for one package export. Beyond this the API reports the scope as truncated
+# instead of returning a silent prefix, and the UI refuses rather than exporting a subset.
+EXPORT_SCOPE_LIMIT = 50000
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -48,6 +53,60 @@ def _rows(connection: Connection, sql: str, values: list, page: int, page_size: 
 @router.get("/bonds")
 def bonds(q: str = "", market: str = "", coverage: str = "", page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200), connection: Connection = Depends(database)):
     return query_basket(connection, {"search": q, "market": market or None, "coverage_filter": coverage or None, "page": page, "page_size": page_size, "sort_metric": "code", "sort_dir": "asc"})
+
+
+@router.get("/table-bounds")
+def table_bounds(table: str, bond_code: str = "", connection: Connection = Depends(database)):
+    """Real first/last date of a business table (optionally for one bond).
+
+    "全区间" must cover every row that exists in the table. A published calendar or the
+    DM valuation span can be narrower than, say, an imported trade history, so the UI
+    asks the table itself instead of assuming the calendar is the envelope.
+    """
+    if table not in BOND_TABLES | PUBLIC_TABLES:
+        raise HTTPException(400, "Table is not in the read-only business whitelist")
+    if table in ("bonds", "curve_registry"):
+        return {"table": table, "first": None, "last": None, "date_column": None}
+    date_column = "trade_date"
+    where, values = [], []
+    if table in BOND_TABLES and bond_code:
+        where.append("bond_code=?")
+        values.append(bond_code)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    row = connection.execute(
+        f"SELECT MIN({date_column}), MAX({date_column}) FROM {table}{clause}", values
+    ).fetchone()
+    return {"table": table, "first": row[0], "last": row[1], "date_column": date_column}
+
+
+@router.get("/export-scope")
+def export_scope(q: str = "", market: str = "", coverage: str = "", connection: Connection = Depends(database)):
+    """Exact code lists for the export drawer.
+
+    The drawer must be able to offer "all filtered results" and "whole library"
+    as two different, honestly-labelled scopes. Resolving both here (instead of
+    paging the UI) guarantees that the number shown and the file written come
+    from the same query, and that a filtered view can never silently export the
+    whole database.
+    """
+    # A dedicated full-code query: the paged basket API clamps page_size to 200 for
+    # display, which silently truncated export scopes to the first 200 codes.
+    params = {"search": q, "market": market or None, "coverage_filter": coverage or None}
+    filtered = query_basket_codes(connection, params, limit=EXPORT_SCOPE_LIMIT)
+    codes = filtered["codes"]
+    library = query_basket_codes(connection, {}, limit=EXPORT_SCOPE_LIMIT)
+    library_total = library["total"]
+    # The count shown, the codes sent and the rows written must be the same set. When a
+    # filter exceeds the supported cap the response says so instead of quietly exporting
+    # a prefix; the drawer refuses that scope and tells the user to narrow the filter.
+    return {
+        "filtered_codes": codes,
+        "filtered_total": int(filtered["total"]),
+        "filtered_truncated": bool(filtered["truncated"]),
+        "library_total": int(library_total),
+        "library_truncated": bool(library["truncated"]),
+        "export_limit": EXPORT_SCOPE_LIMIT,
+    }
 
 
 @router.get("/bonds/{bond_code}/export.csv")

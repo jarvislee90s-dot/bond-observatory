@@ -19,6 +19,7 @@ from openpyxl import Workbook
 
 from backend.app.db.connection import init_database, open_connection
 from backend.app.paths import resolve_resource_path
+from backend.app.services import balance_units
 
 
 Format = Literal["sqlite", "xlsx"]
@@ -128,6 +129,19 @@ def _check_size(path: Path, fmt: str):
         raise PackageTooLargeError(f"{fmt} package exceeds the {SIZE_LIMITS[fmt] // (1024 * 1024)} MB limit")
 
 
+def _export_unit_version(source: sqlite3.Connection, bond_codes: list[str] | None, include_public: bool) -> str:
+    """Determine the package unit version from the exported rows when exporting a selection."""
+    if bond_codes is None and include_public:
+        return balance_units.detect_unit(source)["version"]
+    exported_rows: list[sqlite3.Row] = []
+    for query, values in _selected_queries("historical_outstanding", bond_codes, include_public):
+        exported_rows.extend(source.execute(query, values).fetchall())
+    detected = balance_units.detect_unit_for_rows(exported_rows)
+    if detected is not None:
+        return detected["version"]
+    return balance_units.detect_unit(source)["version"]
+
+
 def export_package(db_path: Path, fmt: Format, bond_codes: list[str] | None, include_public: bool, out_path: Path) -> Path:
     if fmt not in SIZE_LIMITS:
         raise PackageError("Unsupported package format")
@@ -137,10 +151,17 @@ def export_package(db_path: Path, fmt: Format, bond_codes: list[str] | None, inc
     temporary = output.with_name(output.name + ".tmp")
     temporary.unlink(missing_ok=True)
     try:
+        export_unit = _export_unit_version(source, bond_codes, include_public)
         if fmt == "sqlite":
             destination = _prepare_package(temporary)
             mode = "full_snapshot" if bond_codes is None and include_public else "selection"
             destination.execute("INSERT INTO schema_meta VALUES('package_mode',?,?)", (mode, _now()))
+            # Carry the exported rows' unit version (or DB unit version for full snapshots)
+            # in the package metadata.
+            destination.execute(
+                "INSERT INTO schema_meta VALUES(?,?,?)",
+                (balance_units.UNIT_KEY, export_unit, _now()),
+            )
             for table in TABLE_ORDER:
                 columns = _columns(source, table)
                 insert = f"INSERT INTO {table}({','.join(columns)}) VALUES({','.join('?' for _ in columns)})"
@@ -159,6 +180,7 @@ def export_package(db_path: Path, fmt: Format, bond_codes: list[str] | None, inc
             meta_sheet.append(("package_format", "bond_observatory_pkg", _now()))
             meta_sheet.append(("schema_version", "2", _now()))
             meta_sheet.append(("package_mode", "full_snapshot" if bond_codes is None and include_public else "selection", _now()))
+            meta_sheet.append((balance_units.UNIT_KEY, export_unit, _now()))
             for table in TABLE_ORDER:
                 columns = _columns(source, table)
                 sheet = workbook.create_sheet(table)
@@ -685,15 +707,22 @@ def preview_package(db_path: Path, upload_path: Path, fmt: Format, restore_backu
         local = open_connection(Path(db_path), readonly=True)
         try:
             result = _analyze(local, incoming, restore_backup=restore_backup)
+            incoming_meta = {row[0]: row[1] for row in incoming.execute("SELECT key,value FROM schema_meta")}
+            package_unit = incoming_meta.get(balance_units.UNIT_KEY)
+            if package_unit not in (balance_units.UNIT_WAN, balance_units.UNIT_LEGACY, balance_units.UNIT_UNKNOWN):
+                package_unit = balance_units.detect_unit(incoming)["version"]
+            unit_warning = balance_units.unit_warning(package_unit)
         finally:
             local.close()
             incoming.close()
+        result = {**result, "unit_version": package_unit, "unit_warning": unit_warning}
         metadata = {
             "package_path": str(cached), "format": fmt, "expires_at": time.time() + TTL_SECONDS,
             "allowed_bond_codes": result["allowed_bond_codes"],
             "blocked_bond_codes": [item["bondCode"] for item in result["blocked_new_bonds"]],
             "total_conflicts": result["total_conflicts"],
             "restore_backup": bool(restore_backup),
+            "unit_version": package_unit,
         }
         (cache / f"{token}.json").write_text(json.dumps(metadata), encoding="utf-8")
     except Exception:
@@ -762,12 +791,15 @@ def commit_package(db_path: Path, preview_token: str) -> dict:
         allowed = {row[0] for row in local.execute("SELECT bond_code FROM bonds")} | allowed_new
         local_codes = {row[0] for row in local.execute("SELECT bond_code FROM bonds")}
         package_bonds = {row[0] for row in incoming.execute("SELECT bond_code FROM bonds")}
+        package_unit = metadata.get("unit_version")
+        local_unit = balance_units.unit_version(local)
         for table in present_tables:
             columns = _columns(incoming, table)
             if not columns:
                 continue
             pk = PRIMARY_KEYS[table]
             insert = f"INSERT INTO {table}({','.join(columns)}) VALUES({','.join('?' for _ in columns)})"
+            label_idx = columns.index("source_label") if table == "historical_outstanding" and "source_label" in columns else None
             for batch in _batches(incoming, table):
                 selected: list[sqlite3.Row] = []
                 for row in batch:
@@ -789,11 +821,34 @@ def commit_package(db_path: Path, preview_token: str) -> dict:
                         # Same primary key: reported as a conflict at preview,
                         # never overwritten by commit.
                         continue
+                    values = [row[column] for column in columns]
+                    if table == "historical_outstanding" and label_idx is not None and not restore_backup:
+                        if int(row["is_approx"] or 0) == 0:
+                            action = balance_units.classify_row(dict(row))["action"]
+                            needs_pending = (
+                                action == "pending"
+                                or package_unit == balance_units.UNIT_UNKNOWN
+                                or (
+                                    action == "scale"
+                                    and local_unit != balance_units.UNIT_LEGACY
+                                    and not (local_unit is None and package_unit == balance_units.UNIT_LEGACY)
+                                )
+                            )
+                            if needs_pending:
+                                label = str(values[label_idx] or "").strip()
+                                if not label.startswith(balance_units.PENDING_PREFIX):
+                                    values[label_idx] = f"{balance_units.PENDING_PREFIX}{label or '未知来源'}"
                     # Plain INSERT: real constraint failures abort the whole
                     # transaction instead of being masked by OR IGNORE.
-                    local.execute(insert, [row[column] for column in columns])
+                    local.execute(insert, values)
                     existing[key] = row
                     inserted[table] += 1
+        # Propagate known unit provenance to a database that has none yet.  A package's
+        # legacy/unknown rows are never auto-scaled on import; the version is only carried
+        # so later exports and queries can see the real unit state.
+        if package_unit and balance_units.unit_version(local) is None:
+            balance_units.write_meta(local, balance_units.UNIT_KEY, package_unit)
+            balance_units.write_meta(local, balance_units.ORIGIN_KEY, "package_import")
         local.commit()
     except sqlite3.IntegrityError as exc:
         local.rollback()

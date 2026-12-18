@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="claude-paper">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+  <title>Bond Observatory · 基础控件参照页</title>
+  <script type="module" src="/src/controls-reference.js"></script>
+  <style>
+    /* Only reference-page framing lives here: every control below is rendered with the
+       product stylesheets above, and no sample business data is imported into the app. */
+    body{background:var(--bg-base)}
+    .ref-shell{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}
+    .ref-nav{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:20px 14px;border-right:1px solid var(--border);background:var(--sidebar-bg)}
+    .ref-nav h1{font-size:15px;margin:0 0 4px}
+    .ref-nav .sub{display:block;margin-bottom:16px}
+    .ref-nav ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+    .ref-nav a{display:block;padding:6px 9px;border-radius:7px;color:var(--text-2);text-decoration:none;font-size:12.5px}
+    .ref-nav a:hover{background:var(--surface-hover);color:var(--text)}
+    .ref-main{min-width:0;padding:24px 30px 64px;max-width:1180px}
+    .ref-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+    .ref-head h2{font-size:22px;margin:0}
+    .ref-intro{color:var(--text-2);margin:0 0 20px;max-width:78ch}
+    .ref-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+    .ref-grid+.ref-grid{margin-top:14px}
+    .ref-block{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:16px;min-width:0}
+    .ref-block>h3{margin:0 0 2px;font-size:14px}
+    .ref-block>.sub{display:block;margin-bottom:12px}
+    .ref-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px}
+    .ref-row:last-child{margin-bottom:0}
+    .ref-label{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--text-3);margin:0 0 6px}
+    .ref-swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+    .ref-swatch{padding:10px;border-radius:8px;border:1px solid var(--border);font-size:11.5px}
+    .ref-swatch code{display:block;font-size:10.5px;color:var(--text-3);margin-top:2px}
+    .ref-narrow{max-width:420px;border:1px dashed var(--border-strong);border-radius:10px;padding:12px;margin-top:12px}
+    .ref-state{font-size:11px;color:var(--text-3);margin-right:4px}
+    .ref-page-link{display:inline-flex;gap:6px;align-items:center;margin-top:18px}
+    .ref-block .bo-topics a[href="#tabs"]{pointer-events:none}
+    @media(max-width:900px){.ref-shell{grid-template-columns:1fr}.ref-nav{position:relative;height:auto}.ref-main{padding:18px}}
+  </style>
+</head>
+<body>
+<div class="ref-shell">
+  <aside class="ref-nav" aria-label="控件参照页导航">
+    <h1 class="serif">基础控件参照</h1>
+    <span class="sub">阶段一 UI 专项 · 与产品界面共用 themes.css / app.css</span>
+    <ol>
+      <li><a href="#colors">颜色与语义令牌</a></li>
+      <li><a href="#buttons">按钮</a></li>
+      <li><a href="#inputs">输入与日期</a></li>
+      <li><a href="#checks">复选框与滑动条</a></li>
+      <li><a href="#tabs">页签与分段</a></li>
+      <li><a href="#tables">表格、固定表头与分页</a></li>
+      <li><a href="#status">状态标签与提示条</a></li>
+      <li><a href="#surface">卡片、工具栏与空态</a></li>
+      <li><a href="#overlay">抽屉与对话框</a></li>
+      <li><a href="#narrow">窄窗</a></li>
+    </ol>
+    <div class="divider"></div>
+    <p class="ref-label">皮肤</p>
+    <div class="theme-toggle" role="group" aria-label="界面皮肤">
+      <button type="button" aria-pressed="true" data-set-theme="claude-paper">暖陶纸质</button>
+      <button type="button" aria-pressed="false" data-set-theme="codex-crisp">Codex 亮白</button>
+    </div>
+    <p class="sub" style="margin-top:12px">当前：<b data-theme-name>claude-paper</b></p>
+  </aside>
+
+  <main class="ref-main">
+    <header class="ref-head">
+      <div>
+        <h2 class="serif">基础控件参照页</h2>
+        <p class="sub">展示实际共享样式，而不是另写一套演示样式。</p>
+      </div>
+      <div class="btn-row">
+        <a class="btn" href="./index.local.html">返回应用</a>
+        <button type="button" class="btn" data-set-theme="codex-crisp">切换 Codex 亮白</button>
+      </div>
+    </header>
+    <p class="ref-intro">本页与产品界面加载同一份 <code>themes.css</code> 与 <code>app.css</code>，覆盖默认、悬停、按下、键盘焦点、选中、禁用、加载和错误状态。切换皮肤只改变视觉，页面内所有控件状态保持不动。示例文案不进入应用。</p>
+
+    <section class="ref-block" id="colors" style="margin-bottom:14px">
+      <h3>颜色与语义令牌</h3>
+      <span class="sub">每个语义变量只承担一个用途：卡片、输入轮廓、表头、选中行、焦点与禁用色互相独立。</span>
+      <div class="ref-swatches">
+        <div class="ref-swatch" style="background:var(--bg-base)">页面背景<code>--bg-base</code></div>
+        <div class="ref-swatch" style="background:var(--surface)">卡片<code>--surface</code></div>
+        <div class="ref-swatch" style="background:var(--surface-sunken)">下沉面<code>--surface-sunken</code></div>
+        <div class="ref-swatch" style="background:var(--button-primary-bg);color:var(--button-primary-text)">主按钮<code style="color:inherit;opacity:.8">--button-primary-bg</code></div>
+        <div class="ref-swatch" style="background:var(--table-head-bg)">表头<code>--table-head-bg</code></div>
+        <div class="ref-swatch" style="background:var(--row-selected)">选中行<code>--row-selected</code></div>
+        <div class="ref-swatch" style="background:var(--pill-warn-bg);color:var(--pill-warn-text)">警示标签<code style="color:inherit;opacity:.8">--pill-warn-bg</code></div>
+        <div class="ref-swatch" style="background:var(--danger-solid);color:var(--danger-text-on-solid)">危险实底<code style="color:inherit;opacity:.8">--danger-solid</code></div>
+      </div>
+    </section>
+
+    <div class="ref-grid">
+      <section class="ref-block" id="buttons">
+        <h3>按钮</h3>
+        <span class="sub">高 32px、圆角 8px；每个操作区只有一个主动作。</span>
+        <p class="ref-label">层级</p>
+        <div class="ref-row">
+          <button type="button" class="btn primary">应用选择</button>
+          <button type="button" class="btn">全区间</button>
+          <button type="button" class="btn link">口径说明</button>
+          <button type="button" class="btn danger">删除所选</button>
+        </div>
+        <p class="ref-label">状态</p>
+        <div class="ref-row">
+          <button type="button" class="btn" data-demo-hover>悬停</button>
+          <button type="button" class="btn" data-demo-active>按下</button>
+          <button type="button" class="btn" data-demo-focus>键盘焦点</button>
+          <button type="button" class="btn" disabled>禁用</button>
+          <button type="button" class="btn primary" disabled>提交中…</button>
+        </div>
+        <p class="ref-label">尺寸</p>
+        <div class="ref-row">
+          <button type="button" class="btn small">小号（分页）</button>
+          <button type="button" class="btn">默认</button>
+        </div>
+      </section>
+
+      <section class="ref-block" id="inputs">
+        <h3>输入、数字与日期</h3>
+        <span class="sub">统一 32px 高度、内距、箭头与焦点环；数字标单位。</span>
+        <div class="ref-row">
+          <label>搜索<input type="search" placeholder="代码 / 简称 / 发行人" value="华发"/></label>
+          <label>市场<select><option>全部市场</option><option>IB</option><option>SH</option></select></label>
+        </div>
+        <div class="ref-row">
+          <label>开始日期<input type="date" value="2026-01-04"/></label>
+          <label>期限（年）<input type="number" value="2.5" step="0.25"/></label>
+        </div>
+        <div class="ref-row">
+          <label>只读<input value="102682614.IB" readonly/></label>
+          <label>错误<input value="2026-13-40" aria-invalid="true" style="border-color:var(--danger);box-shadow:0 0 0 2px var(--danger-soft)"/></label>
+          <label>禁用<input value="—" disabled/></label>
+        </div>
+        <p class="ref-label">紧凑日期与数值</p>
+        <div class="ref-row"><span class="mono">20261021</span><span class="muted">→</span><span class="mono">2026-10-21</span><span class="num">1,549</span><span class="num">99.7143</span></div>
+      </section>
+
+      <section class="ref-block" id="checks">
+        <h3>复选框与滑动条</h3>
+        <span class="sub">16px 标记、扩大点击区；支持全选、半选、未选与禁用。</span>
+        <p class="ref-label">复选框</p>
+        <div class="ref-row">
+          <label class="label-check"><input type="checkbox" checked/>已选</label>
+          <label class="label-check"><input type="checkbox"/>未选</label>
+          <label class="label-check"><input type="checkbox" data-indeterminate/>半选</label>
+          <label class="label-check"><input type="checkbox" disabled/>禁用</label>
+          <label class="label-check"><input type="checkbox" checked disabled/>禁用已选</label>
+        </div>
+        <p class="ref-label">滑动条（起止不可反转，键盘可调）</p>
+        <label style="display:block">开始<input type="range" min="0" max="100" value="24"/></label>
+        <label style="display:block">结束<input type="range" min="0" max="100" value="76"/></label>
+        <label style="display:block">禁用<input type="range" min="0" max="100" value="50" disabled/></label>
+      </section>
+
+      <section class="ref-block" id="tabs">
+        <h3>页签与分段选择器</h3>
+        <span class="sub">导航页签是页面级导航，分段选择器是模式切换，两者不混用。</span>
+        <p class="ref-label">工作表页签</p>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" aria-pressed="true">基本要素</button>
+          <button type="button" role="tab" aria-pressed="false">每日估值</button>
+          <button type="button" role="tab" aria-pressed="false">逐笔成交</button>
+          <button type="button" role="tab" aria-pressed="false" disabled>市场不适用</button>
+        </div>
+        <p class="ref-label">一级导航</p>
+        <div class="bo-topics"><a href="#tabs" aria-current="page">公共配置</a><a href="#tabs">行情比较</a><a href="#tabs">筹码分布</a></div>
+        <p class="ref-label">模式切换</p>
+        <div class="seg" role="group" aria-label="数据表视图">
+          <button type="button" aria-pressed="true">债券数据</button>
+          <button type="button" aria-pressed="false">公共参考表</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="ref-block" id="tables" style="margin-top:14px">
+      <h3>表格、固定表头与分页</h3>
+      <span class="sub">表头固定在所属滚动区顶部，工具栏与分页器在滚动区之外；横向滚动时冻结识别列。</span>
+      <div class="toolbar" style="margin-bottom:8px">
+        <label>搜索<input type="search" placeholder="代码 / 简称" value="华发"/></label>
+        <span class="sub">示例 6 行 · 每页 50 只</span>
+      </div>
+      <div class="table-scroll" data-scroll-region="reference" style="max-height:260px">
+        <table data-freeze="directory">
+          <thead><tr><th class="freeze-1" scope="col"><input type="checkbox" aria-label="全选本页"/></th><th class="freeze-2" scope="col">代码</th><th class="freeze-3" scope="col">简称</th><th scope="col">发行人</th><th scope="col">市场</th><th class="num" scope="col">成交天数</th><th scope="col">数据口径</th><th scope="col">说明</th></tr></thead>
+          <tbody>
+            <tr class="is-selected"><td class="freeze-1"><input type="checkbox" checked aria-label="选择示例一行"/></td><td class="freeze-2 mono">012680492.IB</td><td class="freeze-3 cell-strong">26华发集SCP002</td><td>珠海华发集团</td><td>IB</td><td class="num">48</td><td><span class="pill ok">Wind 精确</span></td><td class="cell-sub">横向滚动时前三列保持可见</td></tr>
+            <tr><td class="freeze-1"><input type="checkbox" aria-label="选择示例二行"/></td><td class="freeze-2 mono">102682614.IB</td><td class="freeze-3 cell-strong">26华发集MTN006</td><td>珠海华发集团</td><td>IB</td><td class="num">37</td><td><span class="pill warn">DM 近似</span></td><td class="cell-sub">近似存量单独标识</td></tr>
+            <tr><td class="freeze-1"><input type="checkbox" aria-label="选择示例三行"/></td><td class="freeze-2 mono">232680045.IB</td><td class="freeze-3 cell-strong">23建发MTN005</td><td>厦门建发集团</td><td>IB</td><td class="num">27</td><td><span class="pill">缺 Wind 银行间</span></td><td class="cell-sub">NO_TRADE 不计缺口</td></tr>
+            <tr><td class="freeze-1"><input type="checkbox" aria-label="选择示例四行"/></td><td class="freeze-2 mono">240531.SH</td><td class="freeze-3 cell-strong">24建集Y1</td><td>厦门建发集团</td><td>SH</td><td class="num">61</td><td><span class="pill warn">DM 近似</span></td><td class="cell-sub">永续债</td></tr>
+            <tr><td class="freeze-1"><input type="checkbox" aria-label="选择示例五行"/></td><td class="freeze-2 mono">148775.SZ</td><td class="freeze-3 cell-strong">24珠华01</td><td>珠海华发集团</td><td>SZ</td><td class="num">89</td><td><span class="pill ok">Wind 精确</span></td><td class="cell-sub">说明书案例券</td></tr>
+            <tr><td class="freeze-1"><input type="checkbox" aria-label="选择示例六行"/></td><td class="freeze-2 mono">148438.SZ</td><td class="freeze-3 cell-strong">23珠华01</td><td>珠海华发集团</td><td>SZ</td><td class="num">54</td><td><span class="pill ok">Wind 精确</span></td><td class="cell-sub">含 YTE</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span class="pager-info">共 <b class="num">24</b> 只 · 第 1–24 只</span>
+        <span class="pager-controls">
+          <button type="button" class="btn small" disabled>上一页</button>
+          <span class="pager-page">1 / 1</span>
+          <button type="button" class="btn small" disabled>下一页</button>
+        </span>
+      </div>
+      <p class="ref-label" style="margin-top:12px">选中行（冻结列使用不透明底色）</p>
+      <div class="table-scroll" style="max-height:120px"><table data-freeze="field" style="--freeze-width:140px"><thead><tr><th class="freeze-field">日期</th><th class="num">净价</th><th>来源</th></tr></thead><tbody><tr class="is-selected"><td class="freeze-field mono">2026-11-02</td><td class="num">99.7143</td><td>DM 中债估值</td></tr><tr><td class="freeze-field mono">2026-10-30</td><td class="num">99.7012</td><td>DM 中债估值</td></tr></tbody></table></div>
+      <p class="ref-label" style="margin-top:12px">空态与加载</p>
+      <div class="table-scroll" style="max-height:120px"><table><thead><tr><th>日期</th><th class="num">净价</th><th class="num">到期收益率(%)</th></tr></thead><tbody></tbody></table><p class="table-note">当前筛选无记录。</p></div>
+    </section>
+
+    <div class="ref-grid" style="margin-top:14px">
+      <section class="ref-block" id="status">
+        <h3>状态标签与提示条</h3>
+        <span class="sub">文字与颜色同时表达状态，颜色不是唯一依据。</span>
+        <div class="ref-row">
+          <span class="pill ok">Wind 精确</span>
+          <span class="pill warn">DM 近似</span>
+          <span class="pill danger">冲突跳过</span>
+          <span class="pill info">缺口</span>
+          <span class="pill">NO_TRADE（已查无成交）</span>
+        </div>
+        <div class="status-banner" role="status"><span><strong>口径提示：</strong>DM 发行规模近似存量与 Wind 精确存量分开标记。</span><button type="button" class="btn small">口径说明</button></div>
+        <div class="status-banner warn" role="alert"><span><strong>加载失败：</strong>请重试当前工作表。</span><button type="button" class="btn small">重试</button></div>
+        <p class="error" role="alert">错误文本：开始日期须早于或等于结束日期。</p>
+        <p class="success" role="status">已写入 1 行；同键冲突均保留本地原值。</p>
+      </section>
+
+      <section class="ref-block" id="surface">
+        <h3>卡片、工具栏与空态</h3>
+        <span class="sub">卡片内距 16px，区块间距 16px；工具栏与内容区由浅色实线分隔。</span>
+        <div class="card" style="margin:0 0 12px">
+          <div class="card-head"><div><h2>单券工作簿 · 012680492.IB</h2><p class="sub">26华发集SCP002 · 2026-06-01 至 2026-11-26</p></div><button type="button" class="btn">导出本表 CSV</button></div>
+          <div class="toolbar"><label>搜索<input type="search" value="华发"/></label><button type="button" class="btn primary">应用选择</button></div>
+        </div>
+        <div class="empty-state"><h3>请勾选债券并点击「应用选择」</h3><p>工作簿一次只显示一只债券。</p><button type="button" class="btn">打开数据集浏览器</button></div>
+      </section>
+    </div>
+
+    <section class="ref-block" id="overlay" style="margin-top:14px">
+      <h3>抽屉与对话框</h3>
+      <span class="sub">标题固定、内容独立滚动、操作区固定；关闭后焦点回到触发控件。下方为静态展示，点击不会遮挡整页。</span>
+      <div class="ref-grid">
+        <div style="border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden;position:relative;min-height:230px;background:var(--surface)">
+          <div style="position:absolute;inset:0;right:46%;background:var(--overlay)"></div>
+          <div class="card package-drawer" style="position:absolute;inset:0 0 0 auto;width:54%;margin:0;border-radius:0;box-shadow:var(--shadow-lg)" aria-label="数据包抽屉示例">
+            <div class="card-head"><div><h3>本地数据包流转</h3><p class="sub">.xlsx / .sqlite</p></div><button type="button" class="btn small">收起</button></div>
+            <div class="tabs"><button type="button" aria-pressed="true">导出</button><button type="button" aria-pressed="false">导入预检</button></div>
+            <p class="sub">抽屉内容独立滚动，标题与底部操作固定。</p>
+          </div>
+        </div>
+        <div style="position:relative;min-height:230px;background:var(--surface-sunken);border:1px solid var(--border);border-radius:var(--r-md);display:grid;place-items:center;padding:12px">
+          <div class="modal" style="position:static;max-height:none;width:100%" role="dialog" aria-label="删除确认示例">
+            <h2>确认删除整只券</h2>
+            <p>目标债券：<b class="mono">148610.SZ</b></p>
+            <p class="error">将删除主表要素及全部关联子表记录，操作不可撤销。</p>
+            <div class="modal-actions"><button type="button" class="btn">取消</button><button type="button" class="btn danger-solid">确认删除</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ref-block" id="narrow" style="margin-top:14px">
+      <h3>窄窗</h3>
+      <span class="sub">标签不重叠、数字不截断、按钮不互相遮挡；表格在自身区域内横向滚动。</span>
+      <div class="ref-narrow">
+        <div class="btn-row" style="margin-bottom:8px"><button type="button" class="btn primary">应用选择</button><button type="button" class="btn">清空勾选</button><button type="button" class="btn">全选本页</button></div>
+        <div class="table-scroll" style="max-height:150px"><table data-freeze="trades"><thead><tr><th class="freeze-1">日期</th><th class="num">净价</th><th class="num">到期收益率(%)</th><th>来源</th></tr></thead><tbody><tr><td class="freeze-1 mono">2026-11-02</td><td class="num">99.7143</td><td class="num">1.9663</td><td>DM 中债估值</td></tr><tr><td class="freeze-1 mono">2026-10-30</td><td class="num">99.7012</td><td class="num">1.9751</td><td>DM 中债估值</td></tr></tbody></table></div>
+      </div>
+    </section>
+
+    <p class="sub ref-page-link">产品入口：<a href="./index.local.html">本地应用</a> · 参照页与产品界面分开，便于阶段二继续复用同一套控件。</p>
+  </main>
+</div>
+<script>
+  const root = document.documentElement;
+  const initial = (() => { try { return localStorage.getItem('bo_theme'); } catch { return null; } })();
+  if (initial === 'codex-crisp' || initial === 'claude-paper') root.dataset.theme = initial;
+  const name = document.querySelector('[data-theme-name]');
+  const sync = () => {
+    const theme = root.dataset.theme || 'claude-paper';
+    document.querySelectorAll('[data-set-theme]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.setTheme === theme)));
+    if (name) name.textContent = theme;
+  };
+  document.querySelectorAll('[data-set-theme]').forEach(button => button.addEventListener('click', () => {
+    root.dataset.theme = button.dataset.setTheme;
+    try { localStorage.setItem('bo_theme', button.dataset.setTheme); } catch {}
+    sync();
+  }));
+  const indeterminate = document.querySelector('[data-indeterminate]');
+  if (indeterminate) indeterminate.indeterminate = true;
+  // The state samples use the real selectors; focus shows the same ring keyboard users get.
+  const focusTarget = document.querySelector('[data-demo-focus]');
+  focusTarget.addEventListener('focus', () => {});
+  sync();
+</script>
+</body>
+</html>

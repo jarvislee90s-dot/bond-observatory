@@ -29,10 +29,22 @@ export function createLocalApiAdapter(overrides={}){
   async function request(path,{method='GET',body,signal,headers={},blob=false}={}){
     const {baseUrl,token}=await config();
     const response=await fetcher(baseUrl+path,{method,signal,headers:{'X-Local-Token':token,...(body!==undefined&&!(body instanceof FormData)?{'Content-Type':'application/json'}:{}),...headers},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
-    if(!response.ok){let message=`HTTP ${response.status}`;try{message=(await response.json()).detail||message}catch{}throw new Error(message)}
+    if(!response.ok){
+      let message=`HTTP ${response.status}`,detail;
+      try{const payload=await response.json();detail=payload?.detail??payload;message=typeof detail==='string'?detail:(detail?.message||message)}catch{}
+      const error=new Error(message);
+      // The UI must distinguish 409 (single active plan / state conflict) from transport
+      // failures, and needs the structured detail (UNVERIFIED_NEW_BONDS, plan_id, reason).
+      error.status=response.status;
+      error.detail=detail;
+      throw error;
+    }
     return blob?response.blob():response.status===204?null:response.json();
   }
   async function download(path,options){return {blob:await request(path,{...options,blob:true})};}
+  // Publish the resolved origin/token for diagnostics and E2E tooling. It contains only the
+  // loopback origin and the per-launch local token, both of which the page already holds.
+  config().then(value=>{globalThis.__BOND_OBS_BACKEND__=value}).catch(()=>{});
   return assertObservatoryAdapter({
     getMeta:()=>request('/api/observatory/meta'),
     queryBasket:params=>request('/api/observatory/basket/query',{method:'POST',body:params,signal:params?.signal}),
@@ -41,6 +53,39 @@ export function createLocalApiAdapter(overrides={}){
     getTradesPage:params=>request('/api/observatory/trades'+query({bond_code:params.bondCode,start:params.start,end:params.end,page:params.page||1,page_size:params.pageSize||100}),{signal:params.signal}),
     getSettingsStatus:()=>request('/api/settings/status'),
     listDatasetBonds:params=>request('/api/dataset/bonds'+query(params)),
+    getExportScope:params=>request('/api/dataset/export-scope'+query(params)),
+    // Phase 2: import planning and execution
+    searchDmIssuers:(payload,options={})=>request('/api/import/search/issuers',{method:'POST',body:payload,signal:options.signal}),
+    searchDmBonds:(payload,options={})=>request('/api/import/search/bonds',{method:'POST',body:payload,signal:options.signal}),
+    pruneSelectionToken:payload=>request('/api/import/selection-token/prune',{method:'POST',body:payload}),
+    enrichImportBonds:payload=>request('/api/import/enrich',{method:'POST',body:payload}),
+    estimateImport:(payload,options={})=>request('/api/import/estimate',{method:'POST',body:payload,signal:options.signal}),
+    createImportPlan:payload=>request('/api/import/plans',{method:'POST',body:payload}),
+    getLatestImportResult:()=>request('/api/import/plans/latest-result'),
+    getActiveImportPlan:()=>request('/api/import/plans/active'),
+    getImportPlan:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}`),
+    startImportPlan:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}/start`,{method:'POST'}),
+    pauseImportPlan:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}/pause`,{method:'POST'}),
+    resumeImportPlan:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}/resume`,{method:'POST'}),
+    retryFailedImport:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}/retry-failed`,{method:'POST'}),
+    abandonImportPlan:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}/abandon`,{method:'POST'}),
+    executeImportPlan:planId=>request(`/api/import/plans/${encodeURIComponent(planId)}/execute`,{method:'POST',body:{}}),
+    getDmStatus:()=>request('/api/settings/dm'),
+    saveDmCredentials:payload=>request('/api/settings/dm/credentials',{method:'POST',body:payload}),
+    clearDmCredentials:()=>request('/api/settings/dm/credentials',{method:'DELETE'}),
+    testDmConnection:(options={})=>request('/api/settings/dm/test'+query({allow_visible:options.allowVisible?'true':''}),{method:'POST'}),
+    startDmAuthBrowser:()=>request('/api/settings/dm/auth-browser',{method:'POST'}),
+    getDmAuthBrowser:()=>request('/api/settings/dm/auth-browser'),
+    completeDmAuthBrowser:()=>request('/api/settings/dm/auth-browser/complete',{method:'POST'}),
+    cancelDmAuthBrowser:()=>request('/api/settings/dm/auth-browser',{method:'DELETE'}),
+    getWindStatus:(options={})=>request('/api/settings/wind'+query({probe:options.probe?'true':''})),
+    getProviderStatus:()=>request('/api/settings/providers'),
+    downloadWindTemplate:format=>download('/api/import/wind-template/download'+query({format})),
+    validateWindTemplate:file=>{const body=new FormData();body.append('file',file);return request('/api/import/wind-template/validate',{method:'POST',body});},
+    commitWindTemplate:previewToken=>request('/api/import/wind-template/commit',{method:'POST',body:{preview_token:previewToken}}),
+    cancelWindTemplatePreview:()=>request('/api/import/wind-template/preview',{method:'DELETE'}),
+    syncCurves:payload=>request('/api/import/curves/sync',{method:'POST',body:payload||{}}),
+    getTableBounds:params=>request('/api/dataset/table-bounds'+query({table:params.table,bond_code:params.bondCode})),
     getBondTable:params=>request(`/api/dataset/bonds/${encodeURIComponent(params.bondCode)}/${encodeURIComponent(params.table)}`+query({start:params.start,end:params.end,page:params.page||1,page_size:params.pageSize||100})),
     getPublicTable:params=>request(`/api/dataset/public/${encodeURIComponent(params.table)}`+query({start:params.start,end:params.end,market:params.market,curve_id:params.curveId,page:params.page||1,page_size:params.pageSize||100})),
     deleteDataset:payload=>request('/api/dataset/delete',{method:'POST',body:payload}),

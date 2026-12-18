@@ -32,18 +32,23 @@ test('golden browser main chain with committed visual evidence',async({page})=>{
   await Promise.all([page.waitForResponse(response=>response.url().includes('/api/observatory/trades')&&new URL(response.url()).searchParams.get('page')==='2'),details.getByRole('button',{name:'下一页',exact:true}).click()]);
   await expect(details).toContainText('当前第 2 页');await expect(details).toHaveAttribute('data-detail-count','100');
   await shot(page,'05-trades-page-2.png');console.log('TRADES_BROWSER_EVIDENCE='+JSON.stringify({bondCode:'148775.SZ',total:697,pageSize:100,page1Rows:100,page2Rows:100}));
-  await page.locator('[data-nav-item="dataset"]').click();await page.getByRole('button',{name:'232680045.IB',exact:true}).click();
-  await page.getByRole('button',{name:'Wind 银行间日量价',exact:true}).click();
+  await page.locator('[data-nav-item="dataset"]').click();
+  // The confirmed flow applies the selection before any worksheet opens.
+  await expect(page.locator('[data-bonds-table]')).toBeVisible();
+  await page.getByLabel('选择 232680045.IB').check();
+  await page.getByRole('button',{name:'应用选择',exact:true}).click();
+  await expect(page.locator('[data-workbook-code]')).toHaveText('232680045.IB');
+  await page.getByRole('tab',{name:'Wind 银行间日量价'}).click();
   const wind=page.locator('table[data-raw-table="wind_interbank_daily"]');await expect(wind).toContainText('NO_TRADE（已查无成交）');
   await wind.scrollIntoViewIfNeeded();await shot(page,'06-dataset-bond-no-trade.png');
-  const downloadEvent=page.waitForEvent('download');await page.getByRole('button',{name:'导出当前表 CSV'}).click();
+  const downloadEvent=page.waitForEvent('download');await page.getByRole('button',{name:'导出本表 CSV'}).click();
   const download=await downloadEvent,csvPath=root+'.tmp/acceptance-evidence-export.csv';await download.saveAs(csvPath);
   const csv=readFileSync(csvPath,'utf8'),lines=csv.trim().split(/\r?\n/);
   expect(csv).toContain('fetch_status');expect(csv).toContain('NO_TRADE');expect(lines).toHaveLength(4);
   console.log('CSV_BROWSER_EVIDENCE='+JSON.stringify({filename:download.suggestedFilename(),bytes:csv.length,header:lines[0],dataRows:lines.length-1,hasNoTrade:csv.includes('NO_TRADE')}));
-  await page.getByRole('button',{name:'公共参考表（3 张公共基础设施表）'}).click();
+  await page.getByRole('button',{name:'公共参考表',exact:true}).click();
   await expect(page.locator('table[data-raw-table="market_calendar"] tbody tr').first()).toBeVisible();
-  await page.getByRole('button',{name:'曲线登记',exact:true}).click();await expect(page.locator('table[data-raw-table="curve_registry"] tbody tr').first()).toBeVisible();
+  await page.getByRole('tab',{name:'曲线登记',exact:true}).click();await expect(page.locator('table[data-raw-table="curve_registry"] tbody tr').first()).toBeVisible();
   await shot(page,'07-dataset-public-tables.png');
   await page.getByRole('button',{name:'导入 / 导出数据包',exact:true}).click();await page.getByRole('button',{name:'导入预检',exact:true}).click();
   await page.locator('input[type="file"]').setInputFiles(root+'.tmp/e2e-conflicts.sqlite');await page.getByRole('button',{name:'上传并校验'}).click();

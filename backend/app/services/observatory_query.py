@@ -112,10 +112,46 @@ def bond_meta(row: sqlite3.Row | dict, liquidity=None, coverage=None) -> dict[st
         "waves": _json(data.get("waves_json"), []),
         "updatedAt": data.get("updated_at"),
         "liquidity": liquidity or {"faceWan": 0, "tradeDays": 0, "turnoverPct": None},
-        "coverage": coverage or {"hasApproxOutstanding": False, "missingWindInterbankDays": 0, "noTradeDays": 0},
+        "coverage": coverage or {
+            "balancePrecision": "none", "balanceExactRows": 0, "balanceApproxRows": 0,
+            "windCoverage": "not_collected", "windRows": 0,
+            "missingWindInterbankDays": 0, "noTradeDays": 0, "windApplicable": False,
+        },
     }
-    result["coverageLabel"] = "DM 发行规模近似" if result["coverage"]["hasApproxOutstanding"] else "Wind 精确"
+    # Labels are derived from the two independent facts. A bond with no balance rows is
+    # "暂无存量", not "Wind 精确"; a bond with missing Wind rows is "缺 N 日".
+    coverage = result["coverage"]
+    result["coverageLabel"] = _balance_label(coverage)
+    result["windCoverageLabel"] = _wind_label(coverage)
+    # "Has any approximate row", not "is wholly approximate": a mixed series still needs the
+    # approximate-coverage warning, and the approx filter selects it for the same reason.
+    result["hasApproxOutstanding"] = int(coverage.get("balanceApproxRows") or 0) > 0
     return result
+
+
+def _balance_label(coverage: dict) -> str:
+    precision = coverage.get("balancePrecision")
+    if precision == "exact":
+        return "Wind 精确存量"
+    if precision == "approx":
+        return "DM 发行规模近似"
+    if precision == "mixed":
+        return (
+            f"部分精确（Wind 精确 {int(coverage.get('balanceExactRows') or 0)} 日 · "
+            f"DM 近似 {int(coverage.get('balanceApproxRows') or 0)} 日）"
+        )
+    return "暂无存量记录"
+
+
+def _wind_label(coverage: dict) -> str:
+    state = coverage.get("windCoverage")
+    if state == "not_applicable":
+        return "银行间量价不适用"
+    if state == "not_collected":
+        return "银行间量价尚未采集"
+    if state == "gaps":
+        return f"缺银行间量价 {int(coverage.get('missingWindInterbankDays') or 0)} 日"
+    return "银行间量价完整"
 
 
 def _range(params: dict) -> tuple[str, str]:
@@ -370,12 +406,16 @@ def _build_aggregate(db_path: str, start: str, end: str) -> sqlite3.Connection:
         # Period-end verified balance: latest is_approx=0 row inside the window
         # (<= end).  DM approximate issue size is not a turnover denominator, so
         # it stays out and turnover stays NULL (missing) rather than 0%.
+        # Period-end balance only from an exact row whose unit evidence is reliable:
+        # rows flagged ``待核：`` (unknown unit provenance) stay out of the denominator.
+        from backend.app.services import balance_units
+        exact_cond = "0=1" if balance_units.unit_version(aggregate) == balance_units.UNIT_LEGACY else "h.is_approx=0 AND h.source_label NOT LIKE '待核%'"
         aggregate.execute(
             "UPDATE temp.basket_agg SET outstanding_wan=("
             " SELECT h.outstanding_wan FROM historical_outstanding h"
-            " WHERE h.bond_code=basket_agg.bond_code AND h.is_approx=0 AND h.trade_date<=?"
-            " AND h.trade_date BETWEEN ? AND ? ORDER BY h.trade_date DESC LIMIT 1)",
-            (end, start, end),
+            f" WHERE h.bond_code=basket_agg.bond_code AND {exact_cond} AND h.trade_date<=?"
+            " ORDER BY h.trade_date DESC LIMIT 1)",
+            (end,),
         )
         # End the read transaction so this connection never pins the WAL while
         # it sits in the cache between requests.
@@ -493,26 +533,158 @@ def _inline_aggregate_cte() -> str:
         SELECT h.bond_code, h.outstanding_wan,
                row_number() OVER(PARTITION BY h.bond_code ORDER BY h.trade_date DESC) AS rn
         FROM historical_outstanding h
-        WHERE h.is_approx=0 AND h.trade_date BETWEEN :agg_start AND :agg_end
+        WHERE h.is_approx=0 AND h.source_label NOT LIKE '待核%'
+          AND h.trade_date <= :agg_end
       )
       SELECT agg.bond_code, agg.face_wan, agg.trade_days, agg.no_trade_days, balances.outstanding_wan
       FROM agg LEFT JOIN balances ON balances.bond_code=agg.bond_code AND balances.rn=1
     """
 
 
-def _coverage_for(connection: sqlite3.Connection, code: str, start: str, end: str) -> tuple[bool, int]:
-    """Page-scoped coverage facts: DM approximate balance and Wind gap days."""
-    approx = connection.execute(
-        "SELECT 1 FROM historical_outstanding WHERE bond_code=? AND is_approx=1 LIMIT 1", (code,)
-    ).fetchone() is not None
-    missing = connection.execute(
-        "SELECT count(*) FROM dm_valuations v JOIN bonds b ON b.bond_code=v.bond_code "
-        "WHERE v.bond_code=? AND b.market='IB' AND v.trade_date BETWEEN ? AND ? "
-        "AND NOT EXISTS(SELECT 1 FROM wind_interbank_daily w "
-        "WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date)",
-        (code, start, end),
-    ).fetchone()[0]
-    return approx, int(missing)
+def balance_precision(exact_rows: int, approx_rows: int) -> str:
+    """Single source of truth for the four balance states.
+
+    Both the per-bond and the per-page paths call this, so a mixed series can never be
+    reported as "exact" by one route and "mixed" by the other.
+    """
+    if exact_rows and approx_rows:
+        return "mixed"
+    if exact_rows:
+        return "exact"
+    if approx_rows:
+        return "approx"
+    return "none"
+
+
+def _coverage_batch(connection: sqlite3.Connection, codes: list[str], start: str, end: str) -> dict[str, dict]:
+    """Coverage facts for one result page in three set-based queries.
+
+    Per-bond lookups added three round trips per row, which is measurable at 50k bonds, so
+    the page's facts are fetched once and joined in Python instead.
+    """
+    if not codes:
+        return {}
+    placeholders = ",".join("?" for _ in codes)
+    facts: dict[str, dict] = {
+        code: {
+            "balancePrecision": "none", "balanceExactRows": 0, "balanceApproxRows": 0,
+            "balanceFirstDate": None, "balanceLastDate": None,
+            "windCoverage": "not_collected", "windRows": 0,
+            "missingWindInterbankDays": 0, "noTradeDays": 0, "windApplicable": False,
+        }
+        for code in codes
+    }
+    for code, exact, approx, first, last in connection.execute(
+        f"SELECT bond_code, SUM(CASE WHEN is_approx=0 AND source_label NOT LIKE '待核%' THEN 1 ELSE 0 END), "
+        f"SUM(CASE WHEN is_approx=1 THEN 1 ELSE 0 END), MIN(trade_date), MAX(trade_date) "
+        f"FROM historical_outstanding WHERE bond_code IN ({placeholders}) GROUP BY bond_code",
+        codes,
+    ):
+        entry = facts[code]
+        entry["balanceExactRows"] = int(exact or 0)
+        entry["balanceApproxRows"] = int(approx or 0)
+        entry["balanceFirstDate"] = first
+        entry["balanceLastDate"] = last
+        entry["balancePrecision"] = balance_precision(entry["balanceExactRows"], entry["balanceApproxRows"])
+    for code, market in connection.execute(
+        f"SELECT bond_code, market FROM bonds WHERE bond_code IN ({placeholders})", codes
+    ):
+        facts[code]["windApplicable"] = market == "IB"
+    for code, rows, no_trade in connection.execute(
+        f"SELECT bond_code, count(*), SUM(CASE WHEN fetch_status='NO_TRADE' THEN 1 ELSE 0 END) "
+        f"FROM wind_interbank_daily WHERE bond_code IN ({placeholders}) GROUP BY bond_code",
+        codes,
+    ):
+        facts[code]["windRows"] = int(rows or 0)
+        facts[code]["noTradeDays"] = int(no_trade or 0)
+    gaps = connection.execute(
+        f"SELECT v.bond_code, count(*) FROM dm_valuations v "
+        f"JOIN bonds b ON b.bond_code=v.bond_code "
+        f"WHERE v.bond_code IN ({placeholders}) AND b.market='IB' AND v.trade_date BETWEEN ? AND ? "
+        f"AND NOT EXISTS(SELECT 1 FROM wind_interbank_daily w "
+        f"WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date) "
+        f"GROUP BY v.bond_code",
+        [*codes, start, end],
+    )
+    for code, missing in gaps:
+        facts[code]["missingWindInterbankDays"] = int(missing or 0)
+    for entry in facts.values():
+        if not entry["windApplicable"]:
+            entry["windCoverage"] = "not_applicable"
+        elif not entry["windRows"]:
+            entry["windCoverage"] = "not_collected"
+        elif entry["missingWindInterbankDays"]:
+            entry["windCoverage"] = "gaps"
+        else:
+            entry["windCoverage"] = "complete"
+    return facts
+
+
+def _coverage_for(connection: sqlite3.Connection, code: str, start: str, end: str) -> dict:
+    """Page-scoped coverage facts.
+
+    Balance precision and Wind price coverage are two independent dimensions:
+    "no approximate row" does not prove "an exact balance row exists", and a bond
+    with no Wind rows at all is not "complete". Both facts are reported
+    separately so the UI never labels an unknown as precise.
+
+    ``NO_TRADE`` only exempts its own date (the gap join requires a missing Wind
+    row), never the whole bond.
+    """
+    balances = connection.execute(
+        "SELECT SUM(CASE WHEN is_approx=0 AND source_label NOT LIKE '待核%' THEN 1 ELSE 0 END), "
+        "SUM(CASE WHEN is_approx=1 THEN 1 ELSE 0 END), "
+        "MIN(trade_date), MAX(trade_date) "
+        "FROM historical_outstanding WHERE bond_code=?",
+        (code,),
+    ).fetchone()
+    exact_rows = int(balances[0] or 0)
+    approx_rows = int(balances[1] or 0)
+    # A bond can hold both exact and approximate rows across different dates. Reporting it
+    # as "exact" just because one exact row exists would overstate the whole series, so the
+    # mixed state is explicit and carries both counts.
+    balance = balance_precision(exact_rows, approx_rows)
+    market = connection.execute("SELECT market FROM bonds WHERE bond_code=?", (code,)).fetchone()
+    market = market[0] if market else None
+    # The venue table only exists for interbank bonds; anything else is "not applicable",
+    # never an implied complete/zero state.
+    applicable = market == "IB"
+    wind_rows = connection.execute(
+        "SELECT count(*), SUM(CASE WHEN fetch_status='NO_TRADE' THEN 1 ELSE 0 END) "
+        "FROM wind_interbank_daily WHERE bond_code=?",
+        (code,),
+    ).fetchone()
+    wind_total = int(wind_rows[0] or 0)
+    no_trade_days = int(wind_rows[1] or 0)
+    missing = 0
+    if applicable:
+        missing = connection.execute(
+            "SELECT count(*) FROM dm_valuations v JOIN bonds b ON b.bond_code=v.bond_code "
+            "WHERE v.bond_code=? AND b.market='IB' AND v.trade_date BETWEEN ? AND ? "
+            "AND NOT EXISTS(SELECT 1 FROM wind_interbank_daily w "
+            "WHERE w.bond_code=v.bond_code AND w.trade_date=v.trade_date)",
+            (code, start, end),
+        ).fetchone()[0]
+    if not applicable:
+        wind = "not_applicable"
+    elif not wind_total:
+        wind = "not_collected"
+    elif int(missing):
+        wind = "gaps"
+    else:
+        wind = "complete"
+    return {
+        "balancePrecision": balance,
+        "balanceExactRows": exact_rows,
+        "balanceApproxRows": approx_rows,
+        "balanceFirstDate": balances[2],
+        "balanceLastDate": balances[3],
+        "windCoverage": wind,
+        "windRows": wind_total,
+        "missingWindInterbankDays": int(missing),
+        "noTradeDays": no_trade_days,
+        "windApplicable": applicable,
+    }
 
 
 def _liquidity_from_row(data: dict) -> tuple[dict, dict]:
@@ -531,12 +703,15 @@ def _liquidity_from_row(data: dict) -> tuple[dict, dict]:
         if isinstance(face, (int, float)) and isinstance(outstanding, (int, float)) and outstanding > 0
         else None
     )
+    # ``tradeDays`` is None when the window has no aggregate row: unknown, not a real 0.
     liquidity = {"faceWan": face, "tradeDays": data.get("trade_days"), "turnoverPct": turnover}
-    coverage = {
-        "hasApproxOutstanding": bool(data.get("has_approx")),
-        "missingWindInterbankDays": int(data.get("missing_wind_days") or 0),
-        "noTradeDays": data.get("no_trade_days") or 0,
-    }
+    coverage = dict(data.get("coverage") or {})
+    coverage.setdefault("balancePrecision", "none")
+    coverage.setdefault("windCoverage", "not_collected")
+    coverage.setdefault("windApplicable", False)
+    coverage.setdefault("missingWindInterbankDays", 0)
+    coverage.setdefault("noTradeDays", 0)
+    coverage["hasApproxOutstanding"] = int(coverage.get("balanceApproxRows") or 0) > 0
     return liquidity, coverage
 
 
@@ -587,8 +762,8 @@ def _exercise_evidence(
         balances: dict[str, list[dict]] = defaultdict(list)
         for row in connection.execute(
             f"SELECT bond_code,trade_date,outstanding_wan FROM historical_outstanding "
-            f"WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? "
-            f"ORDER BY bond_code,trade_date",
+            f"WHERE bond_code IN ({placeholders}) AND is_approx=0 AND source_label NOT LIKE '待核%' "
+            f"AND trade_date BETWEEN ? AND ? ORDER BY bond_code,trade_date",
             [*codes, first_exercise, calendar_end],
         ):
             balances[row["bond_code"]].append(
@@ -602,6 +777,28 @@ def _exercise_evidence(
             if not any(row["date"] > item["firstExerciseDate"] for row in series):
                 continue
             attach_exercise_balance(item, series, open_days, closed_days, None)
+
+
+def query_basket_codes(connection: sqlite3.Connection, params: dict, limit: int | None = None) -> dict:
+    """Complete code list for a basket filter, without any page cap.
+
+    ``query_basket`` clamps ``page_size`` to 200 because a catalogue page is a display
+    concern. Export scopes need every matching bond, so this runs the SAME filters over
+    ``bond_code`` only — no liquidity aggregate, no term/exercise evidence — and returns
+    the full list. ``limit`` exists so a caller can prove "more than my cap" instead of
+    silently receiving a truncated list.
+    """
+    where, values = _filters(params)
+    total = connection.execute(f"SELECT count(*) FROM bonds b{where}", values).fetchone()[0]
+    sql = f"SELECT b.bond_code FROM bonds b{where} ORDER BY b.bond_code"
+    if limit is not None:
+        sql += " LIMIT ?"
+        values = [*values, int(limit) + 1]
+    codes = [str(row[0]) for row in connection.execute(sql, values)]
+    truncated = limit is not None and len(codes) > limit
+    if truncated:
+        codes = codes[:limit]
+    return {"total": int(total), "codes": codes, "truncated": truncated}
 
 
 def query_basket(connection: sqlite3.Connection, params: dict, facets=None) -> dict:
@@ -680,22 +877,25 @@ def query_basket(connection: sqlite3.Connection, params: dict, facets=None) -> d
             for row in rows
         ]
 
+    coverage = _coverage_batch(connection, [row["bond_code"] for row in rows], start, end)
     items = []
     for row in rows:
         data = dict(row)
-        approx, missing = _coverage_for(connection, data["bond_code"], start, end)
-        data["has_approx"] = approx
-        data["missing_wind_days"] = missing
+        data["coverage"] = coverage.get(data["bond_code"]) or _coverage_for(connection, data["bond_code"], start, end)
         if data.get("outstanding_wan") is None:
             # Period-end balance: latest verified (is_approx=0) row at or
             # before the window end.  The start bound only limits the scan; a
             # bond whose last verified balance predates the window must still
             # report it instead of pretending the denominator is missing.
-            balance = connection.execute(
-                "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? AND is_approx=0 "
-                "AND trade_date<=? ORDER BY trade_date DESC LIMIT 1",
-                (data["bond_code"], end),
-            ).fetchone()
+            from backend.app.services import balance_units
+            if balance_units.unit_version(connection) == balance_units.UNIT_LEGACY:
+                balance = None
+            else:
+                balance = connection.execute(
+                    "SELECT outstanding_wan FROM historical_outstanding WHERE bond_code=? AND is_approx=0 "
+                    "AND source_label NOT LIKE '待核%' AND trade_date<=? ORDER BY trade_date DESC LIMIT 1",
+                    (data["bond_code"], end),
+                ).fetchone()
             data["outstanding_wan"] = balance[0] if balance else None
         liquidity, coverage = _liquidity_from_row(data)
         items.append(bond_meta(data, liquidity, coverage))
@@ -762,6 +962,23 @@ def _ref(base: dict, field: str, value) -> dict:
     return {**base, "字段": field, "值": value}
 
 
+def _basis_tenors(data: dict, legacy_tenor) -> tuple[float | None, float | None]:
+    """Return (YTM tenor, YTE tenor) from source_json, falling back to legacy column."""
+    ytm = yte = None
+    raw = data.get("source_json")
+    if isinstance(raw, str) and raw:
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                ytm = normalize_number(obj.get("ytm_years"))
+                yte = normalize_number(obj.get("yte_years"))
+        except (TypeError, ValueError):
+            pass
+    if ytm is None and yte is None:
+        ytm = yte = normalize_number(legacy_tenor)
+    return ytm, yte
+
+
 def _yield(value, basis: str, tenor, source: dict) -> dict | None:
     clean = normalize_number(value)
     if clean is None:
@@ -774,9 +991,21 @@ def _trade_from_row(row: sqlite3.Row | dict) -> dict:
     code, day = data["bond_code"], data["trade_date"]
     base = _source("dm_trades", code, day, data.get("channel") or "DM", data.get("source_json"))
     base.update({"时点": data.get("trade_time"), "渠道": data.get("channel"), "dedupHash": data.get("dedup_hash")})
-    tenor = data.get("tenor_years")
-    yields = [item for item in (_yield(data.get("ytm_pct"), "YTM", tenor, base), _yield(data.get("yte_pct"), "YTE", tenor, base)) if item]
-    preferred = next((item for item in yields if item["yieldBasis"] == data.get("yield_basis")), yields[-1] if yields else {})
+    ytm_tenor, yte_tenor = _basis_tenors(data, data.get("tenor_years"))
+    yields = [item for item in (_yield(data.get("ytm_pct"), "YTM", ytm_tenor, base),
+                                _yield(data.get("yte_pct"), "YTE", yte_tenor, base)) if item]
+    basis = data.get("yield_basis")
+    if basis == "RAW":
+        display = normalize_number(data.get("display_yield_pct"))
+        preferred = {
+            "yieldPct": display, "yieldBasis": "RAW", "tenor": None, "tenorYears": None,
+            "tenorSource": None, "spreadEligible": False,
+            "status": "source_observed" if display is not None else "unknown",
+            "sourceRefs": [base],
+        } if display is not None else {}
+    else:
+        matched = next((item for item in yields if item["yieldBasis"] == basis), None)
+        preferred = matched if matched is not None else (yields[-1] if basis is None and yields else {})
     return {
         "id": code, "date": day, "time": data.get("trade_time"), "kind": "trade",
         "basis": "DM 来源记录 · 净价", "price": normalize_number(data.get("clean_price")),
@@ -878,8 +1107,9 @@ def get_selection(connection: sqlite3.Connection, params: dict) -> dict:
         data = dict(row)
         code, day = data["bond_code"], data["trade_date"]
         base = _source("dm_valuations", code, day, data["valuation_source"], data.get("source_json"))
-        tenor = data.get("tenor_years")
-        yields = [item for item in (_yield(data.get("ytm_pct"), "YTM", tenor, base), _yield(data.get("yte_pct"), "YTE", tenor, base)) if item]
+        ytm_tenor, yte_tenor = _basis_tenors(data, data.get("tenor_years"))
+        yields = [item for item in (_yield(data.get("ytm_pct"), "YTM", ytm_tenor, base),
+                                    _yield(data.get("yte_pct"), "YTE", yte_tenor, base)) if item]
         preferred = yields[-1] if yields else {}
         observation = {"id": code, "date": day, "kind": "valuation", "basis": data["valuation_source"], "price": normalize_number(data.get("clean_price")), "source": base, "sourceRefs": [base], "yields": yields, **preferred}
         observations.append(observation)
@@ -923,8 +1153,19 @@ def get_selection(connection: sqlite3.Connection, params: dict) -> dict:
         code, day = data["bond_code"], data["trade_date"]
         base = _source("historical_outstanding", code, day, data["source_label"], str(data.get("is_approx")))
         quantity = quantity_for(code, day)
-        quantity["balance"] = data["outstanding_wan"]
-        quantity["isApprox"] = bool(data["is_approx"])
+        # Only verified exact rows (is_approx=0, not unit-pending) are a usable turnover
+        # denominator.  Approximate rows stay available for display under ``balanceApprox``
+        # and pending rows under ``balancePending`` — neither ever becomes ``balance``.
+        exact_verified = int(data.get("is_approx") or 0) == 0 and not str(data.get("source_label") or "").startswith("待核")
+        if exact_verified:
+            quantity["balance"] = data["outstanding_wan"]
+            quantity["isApprox"] = False
+        elif int(data.get("is_approx") or 0) == 1:
+            quantity["balanceApprox"] = data["outstanding_wan"]
+            quantity["isApprox"] = True
+        else:
+            quantity["balancePending"] = data["outstanding_wan"]
+            quantity["isPendingUnit"] = True
         quantity["sourceRefs"].append(_ref(base, "historical_outstanding", data["outstanding_wan"]))
     if details:
         raw = connection.execute(f"SELECT * FROM dm_trades WHERE bond_code IN ({placeholders}) AND trade_date BETWEEN ? AND ? ORDER BY trade_date,trade_time,bond_code", [*ids, low, high])

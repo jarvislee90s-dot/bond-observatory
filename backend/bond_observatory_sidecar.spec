@@ -15,6 +15,7 @@ so the sidecar matches the target Tauri compiles for.
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(SPECPATH).resolve().parent
@@ -54,7 +55,38 @@ hiddenimports = [
     "openpyxl",
     "python_multipart",
     "multipart",
+    # AES-GCM credential store (backend/app/providers/dm_credentials.py).
+    "cryptography",
+    "cryptography.hazmat.primitives.ciphers.aead",
+    "cryptography.hazmat.primitives.ciphers",
+    "cryptography.hazmat.backends",
+    # Provider modules are imported lazily from the route module.
+    "backend.app.providers.dm_provider",
+    "backend.app.providers.dm_cdp",
+    "backend.app.providers.dm_credentials",
+    "backend.app.providers.wind_provider",
+    "backend.app.providers.wind_base",
+    "backend.app.services.import_runner",
+    "backend.app.services.import_engine",
+    "backend.app.services.selection_token",
+    "backend.app.services.balance_units",
+    "backend.app.services.executor_guard",
+    "backend.app.providers.gap_planner",
+    "backend.app.providers.chinabond_provider",
+    "backend.app.services.wind_template_importer",
+    "backend.app.services.curve_sync",
+    "backend.app.providers.issuer_pool",
+    "backend.app.services.issuer_context",
+    "backend.app.services.issuer_snapshot",
+    "backend.app.services.runtime_guard",
 ]
+if os.name == "nt":
+    # Only the Windows COM driver needs these; they are absent on macOS by design.
+    hiddenimports += ["pythoncom", "pywintypes", "win32com", "win32com.client"]
+elif sys.platform == "darwin":
+    hiddenimports += ["backend.app.providers.wind_mac"]
+else:
+    hiddenimports += ["backend.app.providers.wind_mac"]
 
 a = Analysis(
     [str(ROOT / "backend" / "sidecar_entry.py")],

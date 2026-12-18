@@ -24,7 +24,12 @@ def health(request: Request, connection: Connection = Depends(database)):
 @router.get("/settings/status")
 def settings_status(request: Request, connection: Connection = Depends(database)):
     path = request.app.state.db_path
+    from backend.app.services import balance_units
+    unit = balance_units.unit_version(connection)
     return {
+        "executor_owner": bool(getattr(request.app.state, "executor_owner", False)),
+        "balance_unit_version": unit,
+        "balance_unit_warning": balance_units.unit_warning(unit),
         "db_path": str(path), "dbPath": str(path), "fileBytes": path.stat().st_size,
         "schemaVersion": SCHEMA_VERSION, "schema_version": SCHEMA_VERSION,
         "calendarEnd": connection.execute("SELECT max(trade_date) FROM market_calendar").fetchone()[0],

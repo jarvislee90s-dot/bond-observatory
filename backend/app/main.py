@@ -10,8 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.db.bootstrap import bootstrap_cold_start
 from backend.app.db.connection import enable_wal, open_connection
 from backend.app.paths import resolve_resource_path
-from backend.app.routers import dataset, observatory, system
+from backend.app.routers import dataset, import_routes, observatory, system
 from backend.app.security import ALLOWED_ORIGIN_PATTERN, LocalSecurityMiddleware
+from backend.app.services import balance_units, executor_guard, import_engine
 from backend.app.services.observatory_query import get_meta
 
 
@@ -44,6 +45,9 @@ def _resolve_work_database(db_path: Path | None) -> Path:
 
 
 def create_app(db_path: Path | None = None, local_token: str | None = None, on_shutdown: Callable[[], None] | None = None) -> FastAPI:
+    from backend.app.services import runtime_guard
+    if runtime_guard.offline_source_forbidden():
+        raise RuntimeError("OFFLINE_SOURCE_FORBIDDEN_IN_RELEASE: 正式安装包禁止启用测试假源")
     path = _resolve_work_database(db_path)
     # The work database is switched to WAL here, at application start, not in
     # the cold-start copy: the fixture stays byte-identical and the shipped
@@ -52,8 +56,14 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
     # unsupported schema instead of this function silently creating a file.
     if path.exists():
         enable_wal(path)
+    # Only a fresh copy of the frozen bundled sample carries the provenance marker.  Its
+    # legacy 亿元 balances are converted once to 万元 before the first business read;
+    # historical user databases and foreign packages have no marker and are never
+    # auto-converted as a whole.
+    balance_units.maybe_convert_frozen_copy(path)
     connection = open_connection(path)
     try:
+        import_engine.ensure_import_plan_columns(connection)
         meta = get_meta(connection)
     finally:
         connection.close()
@@ -67,7 +77,9 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
         allow_origins=[],
         allow_origin_regex=ALLOWED_ORIGIN_PATTERN,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        # DELETE is required by the credential/session clearing endpoints: without it the
+        # browser's preflight is answered 400 and the settings card can never clear.
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Local-Token"],
         max_age=600,
     )
@@ -77,6 +89,48 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
     app.include_router(dataset.router)
     from backend.app.routers import packages
     app.include_router(packages.router)
+    app.include_router(import_routes.router)
+    app.include_router(import_routes.settings_router)
+    # Phase 2 C: acquire the OS-level per-work-database execution lock *before* startup
+    # recovery.  A second live instance on the same DB must not requeue the running
+    # instance's in-flight items or claim execution; it reports a conflict instead.  The
+    # lock is released automatically on crash/exit, so force-quit recovery still works.
+    owns_execution = executor_guard.acquire_execution(path)
+    app.state.executor_owner = owns_execution
+    if owns_execution:
+        # An interrupted run (crash, force quit, kill) leaves a RUNNING plan whose worker no
+        # longer exists. Recovery runs once at startup while holding the lock.
+        from backend.app.db.connection import open_connection as _open
+        with _open(path, verify=False) as startup:
+            import_engine.recover_interrupted(startup)
+    from backend.app.services.import_runner import ImportRunner
+    from backend.app.services.observatory_query import invalidate_basket_cache
+
+    def _on_import_write(_bond_code, _tables, _written):
+        app.state.meta_cache = None
+        invalidate_basket_cache(path)
+
+    # A non-owner runner refuses dispatch; the owning process runs the background loop.
+    runner = ImportRunner(path, enabled=owns_execution, on_write=_on_import_write)
+    app.state.import_runner = runner
+    previous_shutdown = on_shutdown
+
+    def _shutdown() -> None:
+        # Mark exiting first so concurrent mutations observe the handoff (never treating an
+        # exiting worker as the active executor), then stop at a bond boundary and wait.
+        if owns_execution:
+            executor_guard.mark_exiting(path)
+        runner.stop()
+        runner.wait(timeout=10)
+        # Never release the cross-instance execution lock if the worker thread timed out
+        # and is still alive: doing so would let a second instance mutate the same plan.
+        if owns_execution and not runner.worker_alive():
+            executor_guard.clear_exiting(path)
+            executor_guard.release_execution(path)
+        if previous_shutdown is not None:
+            previous_shutdown()
+
+    app.state.on_shutdown = _shutdown
     return app
 
 

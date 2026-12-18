@@ -1,0 +1,263 @@
+"""Windows Wind driver: an isolated Excel instance through COM (``DispatchEx``).
+
+Hard requirements carried over from the repository's mature kernel
+(``workflow/vendor/wind_excel_fetch/excel.py`` and ``workflow/wind_source.py``):
+  * ``pythoncom.CoInitialize()`` on the worker thread and ``CoUninitialize()`` in ``finally``;
+  * ``DispatchEx("Excel.Application")`` — never ``GetActiveObject``/``Dispatch``, so the
+    user's own Excel session is neither hijacked nor closed;
+  * ``WDF.Addin`` connectivity is verified before any business query;
+  * a positive control (``verify_control``) and the 3-second stable-value wait are preserved;
+  * the workbook is closed and Excel quit in ``finally``, and only the instance this module
+    created is terminated.
+
+``win32com``/``pythoncom`` are imported lazily so the module can be imported (and its pure
+functions tested) on any platform.
+"""
+from __future__ import annotations
+
+import math
+import os
+import sys
+import time
+
+from backend.app.providers.base import ProviderHealth
+from backend.app.providers.wind_base import (
+    BaseWindDriver, WindDriverUnavailableError, cell_state, normalize_ib_day,
+    normalize_outstanding, parse_wind_cell_value,
+)
+
+#: Positive control from the probe report: 232680045.IB on 2026-10-30 must yield these.
+CONTROL_CODE = "232680045.IB"
+CONTROL_DATE = "2026-10-30"
+CONTROL_EXPECTED = {"b_dq_volume": 332000.0, "b_dq_amount": 3324050400.0, "b_dq_avgprice": 100.122}
+
+
+def _excel_serial(day: str) -> int:
+    from datetime import date
+    return (date.fromisoformat(day) - date(1899, 12, 30)).days
+
+
+class WindowsComWindDriver(BaseWindDriver):
+    name = "win_com"
+    batch_size = 20
+    stable_seconds = 3.0
+
+    def __init__(self) -> None:
+        self._app = None
+        self._book = None
+        self._pythoncom = None
+
+    # ------------------------------------------------------------------ probe
+    def probe(self) -> ProviderHealth:
+        if os.name != "nt":
+            return ProviderHealth(available=False, driver="none", detail="非 Windows")
+        try:
+            import pythoncom  # noqa: F401
+            import win32com.client  # noqa: F401
+        except Exception:
+            return ProviderHealth(available=False, driver="none", detail="未安装 pywin32")
+        from backend.app.providers.wind_provider import _excel_installation
+        installed, location, _ = _excel_installation()
+        if not installed:
+            return ProviderHealth(available=False, driver="none", detail="未找到 Microsoft Excel")
+        return ProviderHealth(available=True, driver=self.name,
+                              detail=f"Excel COM 可用 @ {location}；正控与 Add-in 校验在取数时执行")
+
+    # ------------------------------------------------------------------ session
+    def _open(self) -> None:
+        """Own an isolated Excel instance for the lifetime of one fetch batch."""
+        if self._app is not None:
+            return
+        import pythoncom
+        import win32com.client
+
+        self._pythoncom = pythoncom
+        pythoncom.CoInitialize()
+        try:
+            app = win32com.client.DispatchEx("Excel.Application")
+        except Exception as exc:
+            pythoncom.CoUninitialize()
+            self._pythoncom = None
+            raise WindDriverUnavailableError(f"无法启动独立 Excel 实例：{type(exc).__name__}") from exc
+        try:
+            app.Visible = False
+            app.DisplayAlerts = False
+            try:
+                connected = bool(app.COMAddIns.Item("WDF.Addin").Connect)
+            except Exception as exc:
+                raise WindDriverUnavailableError("无法检查 WDF.Addin 连接（Wind 加载项未注册）") from exc
+            if not connected:
+                raise WindDriverUnavailableError("WDF.Addin 未连接：请先打开一次 Excel 并登录 Wind")
+            self._book = app.Workbooks.Add()
+            self._app = app
+        except Exception:
+            try:
+                app.Quit()
+            except Exception:
+                pass
+            pythoncom.CoUninitialize()
+            self._pythoncom = None
+            raise
+
+    def close(self) -> None:
+        if self._book is not None:
+            try:
+                self._book.Close(SaveChanges=False)
+            except Exception:
+                pass
+            self._book = None
+        if self._app is not None:
+            try:
+                self._app.Quit()
+            except Exception:
+                pass
+            self._app = None
+        if self._pythoncom is not None:
+            try:
+                self._pythoncom.CoUninitialize()
+            except Exception:
+                pass
+            self._pythoncom = None
+
+    def __enter__(self):
+        self._open()
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
+    # ------------------------------------------------------------------ fetch
+    def _sheet(self):
+        return self._book.Worksheets(1)
+
+    def _write_dates(self, sheet, dates: list[str]) -> None:
+        """Write dates starting at A2; A1 is owned by the bond code (never overwrite it)."""
+        for index, day in enumerate(dates, 2):
+            sheet.Cells(index, 1).Value2 = _excel_serial(day)
+            sheet.Cells(index, 1).NumberFormat = "yyyy-mm-dd"
+
+    def _stable_read(self, sheet, column: int, rows: int) -> tuple[list, bool]:
+        """Read a column until values are numeric/blank and unchanged for ``stable_seconds``.
+
+        Returns ``(values, settled)``.  A timeout returns the last snapshot with
+        ``settled=False`` so callers cannot mistake unconfirmed values for a finished query.
+        """
+        started = time.monotonic()
+        previous = None
+        stable_since = None
+        last = [None] * rows
+        while time.monotonic() - started < 180:
+            self._pythoncom.PumpWaitingMessages()
+            last = [sheet.Cells(index, column).Value2 for index in range(2, rows + 2)]
+            snapshot = tuple(last)
+            # A blank before Excel finishes calculating is not a confirmed empty cell.
+            calculating = int(getattr(self._app, "CalculationState", 0) or 0) != 0
+            ready = (not calculating
+                     and all(cell_state(value) in ("number", "blank") for value in last))
+            if ready and snapshot == previous:
+                stable_since = stable_since or time.monotonic()
+                if time.monotonic() - stable_since >= self.stable_seconds:
+                    return last, True
+            else:
+                previous = snapshot
+                stable_since = None
+            time.sleep(0.1)
+        return last, False
+
+
+    def verify_control(self) -> None:
+        """Positive control on a known bond/date; a mismatch aborts the whole fetch."""
+        self._open()
+        if self._app is None:
+            raise WindDriverUnavailableError("Excel 实例未启动")
+        sheet = self._book.Worksheets.Add()
+        try:
+            sheet.Range("A1").Value2 = CONTROL_CODE
+            sheet.Cells(2, 1).Value2 = _excel_serial(CONTROL_DATE)
+            sheet.Cells(2, 1).NumberFormat = "yyyy-mm-dd"
+            formulas = {"b_dq_volume": "C", "b_dq_amount": "D", "b_dq_avgprice": "E"}
+            for index, (metric, column) in enumerate(formulas.items(), 1):
+                function, tail = {
+                    "b_dq_volume": ("b_dq_volume", "10000"),
+                    "b_dq_amount": ("b_dq_amount", "1"),
+                    "b_dq_avgprice": ("b_dq_avgprice", "1"),
+                }[metric]
+                sheet.Cells(1, index + 2).Value2 = metric
+                sheet.Cells(2, index + 2).Formula = f"={function}($A$1,A2,{tail})"
+            self._app.Calculate()
+            for index, (metric, column) in enumerate(formulas.items(), 4):
+                values, settled = self._stable_read(sheet, column, 1)
+                value = values[0] if values else None
+                expected = CONTROL_EXPECTED[metric]
+                if not settled:
+                    raise WindDriverUnavailableError(f"Wind 正控失败：{metric} 未稳定（{value!r}）")
+                if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+                    raise WindDriverUnavailableError(f"Wind 正控失败：{metric} 无有效数值（{value!r}）")
+                if abs(value - expected) > max(0.01, abs(expected) * 1e-8):
+                    raise WindDriverUnavailableError(
+                        f"Wind 正控失败：{metric} 期望 {expected}，实际 {value}"
+                    )
+        finally:
+            try:
+                sheet.Delete()
+            except Exception:
+                pass
+
+    def _query(self, code: str, dates: list[str], formulas: dict[str, str]) -> dict[str, tuple[list, bool]]:
+        if not dates:
+            return {metric: ([], True) for metric in formulas}
+        self._open()
+        if self._app is None:
+            raise WindDriverUnavailableError("Excel 实例未启动")
+        sheet = self._sheet()
+        sheet.Cells.Clear()
+        sheet.Range("A1").Value2 = code
+        self._write_dates(sheet, dates)
+        results: dict[str, tuple[list, bool]] = {}
+        for metric, template in formulas.items():
+            column = 2 + list(formulas).index(metric)
+            for index, day in enumerate(dates, 2):
+                sheet.Cells(index, column).Formula = "=" + template.format(row=index)
+            self._app.Calculate()
+            results[metric] = self._stable_read(sheet, column, len(dates))
+        return results
+
+    def fetch_interbank_daily(self, bond_code: str, dates: list[str]) -> list[dict]:
+        if not dates:
+            return []
+        self.verify_control()
+        rows: list[dict] = []
+        for offset in range(0, len(dates), self.batch_size):
+            batch = dates[offset:offset + self.batch_size]
+            values = self._query(bond_code, batch, {
+                "b_dq_avgprice": "b_dq_avgprice($A$1,A{row},1)",
+                "b_dq_volume": "b_dq_volume($A$1,A{row},10000)",
+                "b_dq_amount": "b_dq_amount($A$1,A{row},1)",
+            })
+            for index, day in enumerate(batch):
+                row: dict = {"trade_date": day, "confirmed": True, "status": "ok"}
+                for metric, (series, settled) in values.items():
+                    value = series[index] if index < len(series) else None
+                    state = cell_state(value)
+                    if not settled or state not in ("number", "blank"):
+                        row["confirmed"], row["status"] = False, "pending"
+                    row[metric] = value
+                rows.append(row)
+        return rows
+
+    def fetch_historical_outstanding(self, bond_code: str, dates: list[str]) -> list[dict]:
+        if not dates:
+            return []
+        self.verify_control()
+        rows: list[dict] = []
+        for offset in range(0, len(dates), self.batch_size):
+            batch = dates[offset:offset + self.batch_size]
+            (series, settled), = self._query(bond_code, batch,
+                                             {"b_info_outstandingbalance": "b_info_outstandingbalance($A$1,A{row})"}).values()
+            for index, day in enumerate(batch):
+                value = series[index] if index < len(series) else None
+                state = cell_state(value)
+                rows.append({"trade_date": day, "b_info_outstandingbalance": value,
+                             "confirmed": bool(settled and state in ("number", "blank")),
+                             "status": "ok" if settled and state in ("number", "blank") else "pending"})
+        return rows

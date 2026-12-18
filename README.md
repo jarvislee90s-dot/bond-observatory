@@ -140,7 +140,15 @@ npm --prefix site/app run build:cloud
 (cd site/app && npx tauri build)
 ```
 
-`tauri.conf.json` 的 `beforeBuildCommand` 以仓库根为工作目录执行 `npm --prefix site/app run build:local`，不依赖调用者所在目录。Windows 交叉打包时可设 `TAURI_ENV_TARGET_TRIPLE`，让 Sidecar 文件名与 Tauri 的 `externalBin` 目标三元组一致。开发模式运行 `(cd site/app && npx tauri dev)`。
+`tauri.conf.json` 的 `beforeBuildCommand` 以仓库根为工作目录执行 `npm --prefix site/app run build:local`，不依赖调用者所在目录。Windows 交叉打包时可设 `TAURI_ENV_TARGET_TRIPLE`，让 Sidecar 文件名与 Tauri 的 `externalBin` 目标三元组一致。开发模式从仓库根运行：
+
+```bash
+cargo tauri dev
+```
+
+该命令会按 `beforeDevCommand` 在 `127.0.0.1:5173` 启动 Vite 并打开原生窗口。使用 `cargo tauri dev` 时请在自动打开的原生窗口操作。直接用 Safari 打开 Vite URL 缺少 Tauri IPC，可能报 502。独立 Web 联调需要另配隔离后端地址和令牌。
+
+首次启动会从内置黄金样本复制 24 只债券到本机数据目录，无需另装 Python 或导入文件。数据包导入位置为「数据集浏览器」页右上角的「导入 / 导出数据包」抽屉：选择 `.xlsx` 或 `.sqlite` 后点「上传并校验」，确认预览结果再提交。同一数据包重复导入时，已存在的记录按主键跳过，不会重复写入，也不会覆盖本地值。
 
 环境限制：
 
