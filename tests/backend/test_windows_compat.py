@@ -103,6 +103,8 @@ def test_supports_batch_session_does_not_import_wind_mac_on_non_mac(monkeypatch)
 def test_windows_excel_installation_falls_back_to_msi_registry_and_which(monkeypatch, tmp_path):
     from backend.app.providers import wind_provider
 
+    host_path_cls = type(tmp_path)
+    monkeypatch.setattr(wind_provider, "Path", host_path_cls)
     monkeypatch.setattr(wind_provider.os, "name", "nt")
     pf = tmp_path / "Program Files"
     pf86 = tmp_path / "Program Files (x86)"
@@ -115,7 +117,7 @@ def test_windows_excel_installation_falls_back_to_msi_registry_and_which(monkeyp
 
     installed, location, _ = wind_provider._excel_installation()
     assert installed is True
-    assert Path(location) == msi_excel
+    assert host_path_cls(location) == msi_excel
 
     # Remove MSI file and verify shutil.which fallback works when registry doesn't match.
     msi_excel.unlink()
@@ -137,7 +139,7 @@ def test_windows_excel_installation_falls_back_to_msi_registry_and_which(monkeyp
 
     installed, location, _ = wind_provider._excel_installation()
     assert installed is True
-    assert Path(location) == which_excel
+    assert host_path_cls(location) == which_excel
 
 
 def test_windows_wind_addin_present_checks_registry(monkeypatch):
