@@ -1,0 +1,204 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      python: ${{ steps.filter.outputs.python }}
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Filter changed paths
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'site/app/**'
+              - '.github/workflows/**'
+            python:
+              - 'backend/**'
+              - 'tests/backend/**'
+              - 'requirements.txt'
+              - '.github/workflows/**'
+            rust:
+              - 'src-tauri/**'
+              - '.github/workflows/**'
+
+  frontend:
+    name: Frontend (test & build)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/app/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix site/app ci
+
+      - name: Build desktop bundle
+        run: npm --prefix site/app run build:local
+
+      - name: Build cloud bundle
+        run: npm --prefix site/app run build:cloud
+
+      - name: Run unit tests
+        run: npm --prefix site/app test
+
+  python:
+    name: Python (pytest & MCP smoke)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      # Use `python -m pytest` so the repository root is on sys.path.
+      # Runs the Linux-compatible backend test modules (excludes Excel COM / AppleScript
+      # Wind pipeline tests that require desktop Excel runtime).
+      - name: Run backend tests
+        run: |
+          python -m pytest -q \
+            tests/backend/test_workspaces.py \
+            tests/backend/test_agent_tools.py \
+            tests/backend/test_mcp_server.py \
+            tests/backend/test_package_io.py \
+            tests/backend/test_storage_config.py \
+            tests/backend/test_windows_compat.py \
+            tests/backend/test_api_dataset.py \
+            tests/backend/test_api_observatory.py \
+            tests/backend/test_api_security.py \
+            tests/backend/test_db_schema.py \
+            tests/backend/test_golden_fixture.py \
+            tests/backend/test_dataset_sort.py \
+            tests/backend/test_wind_template.py \
+            tests/backend/test_providers_base_and_gap.py
+
+      - name: MCP stdio smoke test
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          request = json.dumps({
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "initialize",
+              "params": {
+                  "protocolVersion": "2024-11-05",
+                  "capabilities": {},
+                  "clientInfo": {"name": "ci-smoke", "version": "0.1.0"},
+              },
+          }) + "\n"
+
+          proc = subprocess.run(
+              [sys.executable, "backend/sidecar_entry.py", "mcp"],
+              input=request,
+              text=True,
+              capture_output=True,
+              timeout=30,
+          )
+          assert proc.returncode == 0, f"Unexpected exit code {proc.returncode}: {proc.stderr!r}"
+          assert proc.stderr == "", f"Expected zero stderr, got: {proc.stderr!r}"
+          lines = [line for line in proc.stdout.splitlines() if line.strip()]
+          assert lines, "Expected JSON-RPC response on stdout"
+          resp = json.loads(lines[0])
+          assert resp.get("result", {}).get("protocolVersion") == "2024-11-05", f"Unexpected response: {resp}"
+          print("MCP stdio smoke test passed:", resp["result"]["serverInfo"])
+          PY
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Tauri system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            file \
+            libssl-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libayatana-appindicator3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev
+
+      - name: Create placeholder sidecar and frontendDist (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p src-tauri/binaries site/app/dist-local
+          printf '#!/bin/sh\nexit 0\n' > "src-tauri/binaries/bond-observatory-sidecar-${TRIPLE}"
+          chmod +x "src-tauri/binaries/bond-observatory-sidecar-${TRIPLE}"
+          printf '<!doctype html><html><body></body></html>\n' > site/app/dist-local/index.local.html
+
+      - name: Create placeholder sidecar and frontendDist (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $triple = (rustc -vV | Select-String '^host: ').ToString().Split(':', 2)[1].Trim()
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries", "site/app/dist-local" | Out-Null
+          New-Item -ItemType File -Force -Path "src-tauri/binaries/bond-observatory-sidecar-$triple.exe" | Out-Null
+          Set-Content -Path "site/app/dist-local/index.local.html" -Value "<!doctype html><html><body></body></html>"
+
+      - name: Run cargo test
+        run: cargo test --manifest-path src-tauri/Cargo.toml

@@ -1,0 +1,24 @@
+name: Stale Issues
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@v9
+        with:
+          days-before-stale: 60
+          days-before-close: 7
+          days-before-pr-stale: -1
+          stale-issue-label: "stale"
+          exempt-issue-labels: "pinned,security,enhancement"
+          stale-issue-message: "此 Issue 已超过 60 天未更新，将被标记为不活跃。如果问题仍然存在，请回复以保持开启，否则将在 7 天后自动关闭。"
+          close-issue-message: "由于长期未收到回复，此 Issue 已自动关闭。如有需要可随时重新开启。"

@@ -23,6 +23,29 @@ def normalize_name(value):
     return unicodedata.normalize('NFKC', value).strip().upper() if isinstance(value, str) else ''
 
 
+def normalize_platform_tenors(raw):
+    """Return (ytm/到期 tenor, yte/行权 tenor) in years from DM's remainingTenor.
+
+    ``51D+5.00Y``: the first component is the time to the next exercise (YTE tenor),
+    and first+second is the time to maturity (YTM tenor).  ``1.5Y`` has one tenor used
+    for both.  Invalid values return (None, None).
+    """
+    pieces = str(raw or '').replace(' ', '').upper().split('+')
+    def years(piece):
+        import re
+        match = re.fullmatch(r'(\d+(?:\.\d+)?)([DMY])', piece)
+        return float(match[1]) / {'D': 365.25, 'M': 12, 'Y': 1}[match[2]] if match else None
+    if len(pieces) == 1:
+        value = years(pieces[0])
+        return value, value
+    if len(pieces) == 2:
+        first, second = map(years, pieces)
+        if first is None or second is None:
+            return None, None
+        return first + second, first
+    return None, None
+
+
 def dm_windows(start, end):
     day, last = date.fromisoformat(start), date.fromisoformat(end)
     while day <= last:

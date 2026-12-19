@@ -1,0 +1,46 @@
+{
+  "fetched_at": "2026-12-16T14:40:34Z",
+  "source_path": "/onshore-bond-service/api/bond/circulation/bond/detail/page",
+  "filters": {
+    "bondStatus": [
+      17
+    ],
+    "crossMarketDedupStatus": 1,
+    "bondTypes": []
+  },
+  "chengdu": {
+    "comUniCode": 10258680,
+    "total": 3,
+    "codes": [
+      "102583882.IB",
+      "2280167.IB",
+      "2180529.IB"
+    ]
+  },
+  "boc": {
+    "comUniCode": 10006784,
+    "total": 210,
+    "pages": 5,
+    "unique": 210,
+    "markets": {
+      "IB": 210
+    },
+    "first_page_codes_sample": [
+      "112604088.IB",
+      "112604087.IB",
+      "112604086.IB",
+      "112604085.IB",
+      "232680063.IB",
+      "112604084.IB",
+      "112604083.IB",
+      "312610020.IB",
+      "312610021.IB",
+      "2689422.IB"
+    ],
+    "last_page_codes_sample": [
+      "1789365.IB",
+      "1789084.IB",
+      "1789021.IB"
+    ]
+  }
+}

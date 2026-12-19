@@ -1,102 +1,431 @@
-import React, {useEffect,useMemo,useRef,useState} from 'react';
-import {EvidenceChart, DataComponent, SortableRegion, SortableItem, useDataApp} from '../../data-app-public.jsx';
-import './observatory.css';
+import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import Observatory from '../shared/observatory/Observatory.jsx';
-import {snapshotAdapter} from '../shared/observatory/dataAdapter.js';
-import {shardAdapter} from '../shared/observatory/shardAdapter.js';
-import {embeddedRequest} from '../shared/observatory/portable.js';
-import {boundsFor,createSharedState,routeFor,DEFAULT_IDS,PREVIEW_IDS} from '../shared/observatory/workspaceState.js';
+import {createSharedState,isValidRange,routeFor} from '../shared/observatory/workspaceState.js';
+import {resolveLandingRoute,sanitizeWorkspaceSnapshot} from '../shared/observatory/workspacePreset.js';
 import {PublicConfig,ChipsPanel} from '../shared/observatory/PublicConfig.jsx';
+import {defaultRecentThreeMonthsWindow} from '../../pages/import/dateRange.js';
+import SaveWorkspaceModal from '../../components/SaveWorkspaceModal.jsx';
+
 const TOPICS=[['config','公共配置'],['market','行情比较'],['chips','筹码分布']];
-const valid=x=>x!==null&&x!==undefined&&x!==''&&Number.isFinite(Number(x));
-const fmt=(x,n=2)=>valid(x)?Number(x).toFixed(n):'—';
-const dateDiff=(a,b)=>Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000);
-const nextDay=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,10);
-const key=r=>[r.code,r.kind==='valuation'?'独立估值':'成交',r.source||'未知',r.priceBasis||'',r.frequency==='daily'?'日频':'平台记录日聚合'].join(' · ');
-const csv=(data)=>{if(!data.length)return;const fields=[...new Set(data.flatMap(Object.keys))];const q=x=>'"'+String(x??'').replaceAll('"','""')+'"';const text='\ufeff'+[fields.map(q).join(','),...data.map(r=>fields.map(f=>q(r[f])).join(','))].join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv;charset=utf-8'}));a.download='主体日频数据.csv';a.click();URL.revokeObjectURL(a.href)};
-function Choice({label,value,onChange,children}){return <label>{label}<select value={value} onChange={e=>onChange(e.target.value)}>{children}</select></label>}
-function MultiPicker({label,items,values,onChange}){const [search,setSearch]=useState('');const filtered=items.filter(([,name])=>name.toLowerCase().includes(search.toLowerCase()));return <div className="multipicker"><details><summary>{label}（已选 {values.length}）</summary><input aria-label={`${label}搜索`} placeholder="搜索名称或代码" value={search} onChange={e=>setSearch(e.target.value)}/><div className="picker-list">{filtered.map(([id,name])=><label key={id}><input type="checkbox" checked={values.includes(id)} onChange={e=>onChange(e.target.checked?[...values,id]:values.filter(v=>v!==id),id,e.target.checked)}/>{name}</label>)}</div><button onClick={()=>onChange([])}>清空</button></details><div className="chips">{values.map(id=><button key={id} onClick={()=>onChange(values.filter(v=>v!==id),id,false)} aria-label={`移除 ${items.find(x=>x[0]===id)?.[1]||id}`}>{items.find(x=>x[0]===id)?.[1]||id} ×</button>)}</div></div>}
-function Rank({title,items,unit,onPick,sourceRows}){return <DataComponent id={unit==='BP'?'yield-rank':'price-rank'} queryId="series" kind="table" title={title} sourceRows={sourceRows} displayRows={items.map(x=>({主体:x.issuerName,债券:x.name,代码:x.code,来源:x.source,口径:x.basis,起点:x.peak.date,终点:x.trough.date,最大观察变化:x.change,首末变化:x.endpoint,覆盖日:x.n}))}><div className="scroll" data-reviewed-rows><table><thead><tr><th>主体 / 债券</th><th>来源 / 口径</th><th>峰谷日期</th><th>最大观察变化 {unit}</th><th>首末变化 {unit}</th><th>覆盖日 / 峰谷间隔</th></tr></thead><tbody>{items.map(x=><tr key={x.key} onClick={()=>onPick(x)}><td>{x.issuerName}<br/>{x.name} <small>{x.code}</small></td><td>{x.source}<br/><small>{x.basis}</small></td><td>{x.peak.date} → {x.trough.date}</td><td>{fmt(x.change)}{unit==='BP'&&(x.peak.yieldFlag||x.trough.yieldFlag)?<small> · 极端年化，核对净价</small>:null}</td><td>{fmt(x.endpoint)}</td><td>{x.n} 日 / {dateDiff(x.peak.date,x.trough.date)} 天</td></tr>)}</tbody></table>{!items.length&&<p>当前范围内没有可观察的回撤或走阔。</p>}</div></DataComponent>}
-function LegacyDashboardContent(){
- const {reviewedRows,snapshot}=useDataApp(); const rows=reviewedRows('series')||[]; const issuers=snapshot.issuers||[]; const bonds=snapshot.bonds||[]; const meta=snapshot.meta||{};
- const issuerMap=useMemo(()=>new Map(issuers.map(i=>[i.id,i])),[issuers]); const bondMap=useMemo(()=>new Map(bonds.map(b=>[b.code,b])),[bonds]);
- const enrich=r=>{const b=bondMap.get(r.code)||{};const id=r.issuerId||b.issuerId||'万科';const i=issuerMap.get(id)||{};return {...r,issuerId:id,issuerName:i.name||id,name:b.name||r.name||r.code,wave:i.wave||r.wave||'万科',group:i.group||r.group||'',kind:r.kind||'trade',source:r.source||'未知',priceBasis:r.priceBasis||'原记录净价口径'}};
- const data=useMemo(()=>rows.map(enrich),[rows,issuerMap,bondMap]);
- const [wave,setWave]=useState('all'),[issuerIds,setIssuerIds]=useState([]),[selectedBonds,setSelectedBonds]=useState([]),[comparisonMetric,setComparisonMetric]=useState('price'),[comparisonMode,setComparisonMode]=useState('raw'),[comparisonSource,setComparisonSource]=useState('auto'),[start,setStart]=useState(''),[end,setEnd]=useState(''),[code,setCode]=useState(''),[source,setSource]=useState('all'),[kind,setKind]=useState('all'),[metric,setMetric]=useState('price'),[mode,setMode]=useState('raw'),[compare,setCompare]=useState(''),[lagCode,setLagCode]=useState('all'),[lagQ,setLagQ]=useState('all'),[lagSource,setLagSource]=useState('all'),[lagPage,setLagPage]=useState(0),[jumpToDetail,setJumpToDetail]=useState(false),[issuerPage,setIssuerPage]=useState(0),[tenorCurve,setTenorCurve]=useState(''),[rankMetric,setRankMetric]=useState('ytmPct'),[showFlagged,setShowFlagged]=useState(false);
- useEffect(()=>{if(!jumpToDetail)return;const frame=requestAnimationFrame(()=>{document.getElementById('detail')?.scrollIntoView({behavior:'smooth'});setJumpToDetail(false)});return ()=>cancelAnimationFrame(frame)},[jumpToDetail]);
- const wavePass=r=>wave==='all'||(issuerMap.get(r.issuerId)?.waves||[r.wave]).includes(wave);
- const waves=useMemo(()=>[...new Set(issuers.flatMap(i=>i.waves||[i.wave]).filter(Boolean))].sort(),[issuers]);
- const scoped=useMemo(()=>data.filter(r=>wavePass(r)&&(!issuerIds.length||issuerIds.includes(r.issuerId))&&(!start||r.date>=start)&&(!end||r.date<=end)),[data,wave,issuerIds,start,end]);
- const names=useMemo(()=>[...new Map(data.filter(wavePass).map(r=>[r.issuerId,r.issuerName])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'zh')), [data,wave]);
- const recommend=(id)=>{const groups=new Map();for(const r of data){if(id&&r.issuerId!==id)continue;if(!wavePass(r)||start&&r.date<start||end&&r.date>end||!valid(r[comparisonMetric])||(comparisonMetric==='price'&&r.priceFlag&&!showFlagged))continue;const k=r.code+'|'+key(r);if(!groups.has(k))groups.set(k,{code:r.code,dates:new Set()});groups.get(k).dates.add(r.date)}return [...groups.values()].sort((a,b)=>b.dates.size-a.dates.size||a.code.localeCompare(b.code))[0]?.code};
- const initialRecommendation=useRef(false); useEffect(()=>{if(!data.length||initialRecommendation.current)return;initialRecommendation.current=true;const initial=recommend(null);if(initial)setSelectedBonds([initial])},[data]);
- const bondChoices=useMemo(()=>[...new Map(data.filter(r=>wavePass(r)&&(!issuerIds.length||issuerIds.includes(r.issuerId))).map(r=>[r.code,`${r.issuerName} · ${r.name} · ${r.code}`])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'zh')),[data,wave,issuerIds]);
- const comparisonRows=useMemo(()=>{const candidates=scoped.filter(r=>selectedBonds.includes(r.code)&&(comparisonMetric!=='price'||showFlagged||!r.priceFlag)&&(comparisonSource==='auto'||comparisonSource==='all'||comparisonSource==='valuation'&&r.kind==='valuation'||comparisonSource==='dm'&&r.frequency!=='daily'));if(comparisonSource!=='auto')return candidates;const count=new Map();for(const r of candidates){if(!valid(r[comparisonMetric])||(comparisonMetric==='price'&&r.priceFlag&&!showFlagged))continue;const k=key(r);if(!count.has(k))count.set(k,{code:r.code,dates:new Set()});count.get(k).dates.add(r.date)}const best=new Map();for(const [k,v] of count){const prior=best.get(v.code);if(!prior||v.dates.size>prior.count||v.dates.size===prior.count&&k<prior.key)best.set(v.code,{key:k,count:v.dates.size})}return candidates.filter(r=>best.get(r.code)?.key===key(r))},[scoped,selectedBonds,comparisonSource,comparisonMetric,showFlagged]);
- const multiRows=useMemo(()=>{const groups=new Map();for(const r of comparisonRows){const k=`${r.issuerName} · ${r.name} · ${key(r)}`;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)}const out=[];for(const [k,arr] of groups){arr.sort((a,b)=>a.date.localeCompare(b.date));let base=null,previous=null;for(const r of arr){if(!valid(r[comparisonMetric])||(comparisonMetric==='price'&&r.priceFlag&&!showFlagged))continue;const v=Number(r[comparisonMetric]);if(base===null)base=v;if(previous&&dateDiff(previous,r.date)>1)out.push({date:nextDay(previous),seriesLabel:k,value:null});const value=comparisonMode==='raw'?v:comparisonMetric==='price'?(base===0?null:v/base*100):(v-base)*(comparisonMetric.endsWith('Pct')?100:1);out.push({...r,seriesLabel:k,value});previous=r.date}}return out},[comparisonRows,comparisonMetric,comparisonMode,showFlagged]);
- const multiDates=multiRows.filter(r=>valid(r.value)).map(r=>r.date).sort();
- const codes=useMemo(()=>[...new Map(scoped.map(r=>[r.code,r.name])).entries()].sort((a,b)=>a[1].localeCompare(b[1],'zh')),[scoped]); 
- const rankings=useMemo(()=>{const m=new Map();for(const r of scoped){if(!r.code||!r.date)continue;const k=key(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r)} const result={price:[],yield:[]}; for(const [k,arr] of m){arr.sort((a,b)=>a.date.localeCompare(b.date)); for(const [field,target,mult] of [['price','price',1],[rankMetric,'yield',rankMetric.endsWith('Pct')?100:1]]){const v=arr.filter(r=>valid(r[field])&&(field!=='price'||Number(r[field])>0)&&(field!=='price'||(!r.cashflowFlag&&!bondMap.get(r.code)?.cashflowFlag))&&(field!=='price'||showFlagged||!r.priceFlag));if(v.length<2)continue;let reference=v[0],peak=null,trough=null,best=0;for(const r of v.slice(1)){const n=Number(r[field]),ref=Number(reference[field]);if(r.date>reference.date){const delta=target==='price'?(n/ref-1)*100:(n-ref)*mult;if((target==='price'&&delta<best)||(target==='yield'&&delta>best)){best=delta;peak=reference;trough=r}}if((target==='price'&&n>ref)||(target==='yield'&&n<ref))reference=r}if(!peak)continue;const first=v[0],last=v[v.length-1];const endpoint=target==='price'?(Number(last[field])/Number(first[field])-1)*100:(Number(last[field])-Number(first[field]))*mult;result[target].push({key:k,code:first.code,name:first.name,issuerId:first.issuerId,issuerName:first.issuerName,source:first.source,kind:first.kind,basis:first.priceBasis,peak,trough,n:new Set(v.map(r=>r.date)).size,change:best,endpoint})}} for(const k of Object.keys(result))result[k].sort((a,b)=>Math.abs(b.change)-Math.abs(a.change));return result},[scoped,showFlagged,rankMetric,bondMap]);
- const issuerCases=useMemo(()=>{const byIssuer=new Map();for(const r of scoped){if(!valid(r.price)||Number(r.price)<=0||(!showFlagged&&r.priceFlag))continue;if(!byIssuer.has(r.issuerId))byIssuer.set(r.issuerId,{trade:new Set(),valuation:new Set()});byIssuer.get(r.issuerId)[r.kind==='valuation'?'valuation':'trade'].add(r.date)}const cases=new Map();for(const x of rankings.price)if(!cases.has(x.issuerId))cases.set(x.issuerId,x);return names.filter(([id])=>!issuerIds.length||issuerIds.includes(id)).map(([id,name])=>({id,name,info:issuerMap.get(id),coverage:byIssuer.get(id),example:cases.get(id)}))},[scoped,rankings,names,issuerMap,issuerIds,showFlagged]);const issuerPages=Math.max(1,Math.ceil(issuerCases.length/10));const issuerCurrentPage=Math.min(issuerPage,issuerPages-1);
- const selected=codes.some(x=>x[0]===code)?code:(rankings.price[0]?.code||codes[0]?.[0]||'');
- const sources=useMemo(()=>[...new Set(scoped.filter(r=>r.code===selected).map(r=>r.source))].sort(),[scoped,selected]);
- const detail=useMemo(()=>data.filter(r=>(r.code===selected||r.code===compare)&&wavePass(r)&&(!start||r.date>=start)&&(!end||r.date<=end)&&(source==='all'||r.source===source)&&(kind==='all'||r.kind===kind)).sort((a,b)=>a.date.localeCompare(b.date)),[data,wave,start,end,selected,compare,source,kind]);
- const chartRows=useMemo(()=>{const groups=new Map(); for(const r of detail){const k=key(r);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)}const out=[];for(const [k,arr] of groups){let base=null,previous=null;for(const r of arr){if(!valid(r[metric])||(metric==='price'&&!showFlagged&&r.priceFlag))continue;const v=Number(r[metric]);if(base===null)base=v;if(previous&&dateDiff(previous,r.date)>1)out.push({date:nextDay(previous),seriesLabel:k,value:null});let value=mode==='raw'?v:metric==='price'?(base===0?null:v/base*100):(v-base)*(metric.endsWith('Pct')?100:1);out.push({...r,seriesLabel:k,value});previous=r.date}}return out},[detail,metric,mode,showFlagged]);
- const chartDates=chartRows.filter(r=>valid(r.value)).map(r=>r.date).sort();
- const flagged=scoped.filter(r=>r.priceFlag);
- const pick=x=>{setIssuerIds([x.issuerId]);setSelectedBonds([x.code]);setCode(x.code);setSource(x.source);setKind(x.kind);setJumpToDetail(true)};
- const lagAll=(snapshot.dailyComparison||[]).filter(r=>(!issuerIds.length||issuerIds.includes(r.issuerId))&&(wave==='all'||(wave==='银行全周期'?issuerMap.get(r.issuerId)?.wave==='银行全周期':r.wave===wave)));  const lagFiltered=lagAll.filter(r=>(lagCode==='all'||r.code===lagCode)&&(lagSource==='all'||r.source===lagSource)&&(lagQ==='all'||String(r.thresholdPct)===lagQ)); const lagPages=Math.max(1,Math.ceil(lagFiltered.length/50)); const page=Math.min(lagPage,lagPages-1);
- const tenorOptions=[...new Set((snapshot.tenorCurves||[]).map(r=>r.curve))]; const activeTenor=tenorOptions.includes(tenorCurve)?tenorCurve:tenorOptions[0]; const tenorRows=(snapshot.tenorCurves||[]).filter(r=>r.curve===activeTenor);
- const hasCashflow=detail.some(r=>r.cashflowFlag)||Boolean(bondMap.get(selected)?.cashflowFlag)||Boolean(bondMap.get(compare)?.cashflowFlag);
- const currentIssuer=data.find(r=>r.code===selected)?.issuerId; const reference=meta.benchmarkByIssuer?.[currentIssuer]||{};
- return <article className="obs"><div className="filters"><Choice label="波次" value={wave} onChange={v=>{setWave(v);const w=meta.waveWindows?.[v];setStart(w?.start||w?.[0]||'');setEnd(w?.end||w?.[1]||'');setIssuerIds([]);setSelectedBonds(prev=>prev.filter(c=>v==='all'||(issuerMap.get(bondMap.get(c)?.issuerId)?.waves||[]).includes(v)));setSource('all');setKind('all');setCompare('');setLagCode('all');setLagSource('all');setLagQ('all');setLagPage(0)}}><option value="all">全部波次</option>{waves.map(v=><option key={v}>{v}</option>)}</Choice><MultiPicker label="主体" items={names} values={issuerIds} onChange={(next,id,checked)=>{setIssuerIds(next);setLagCode('all');setLagSource('all');setLagQ('all');setLagPage(0);if(checked){const best=recommend(id);setSelectedBonds(prev=>{const kept=prev.filter(c=>next.includes(bondMap.get(c)?.issuerId));return best?[...new Set([...kept,best])]:kept})}else if(id){setSelectedBonds(prev=>prev.filter(c=>bondMap.get(c)?.issuerId!==id))}}}/><span className="hint">未选主体时为全部范围</span><label>开始 <input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>结束 <input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>
- <section><h2 data-editable-id="overview-heading">谁在何时波动</h2><p>全样本：候选债券 {bonds.length} 只，其中 {new Set(data.map(r=>r.code)).size} 只有有效日序列；共 {data.length.toLocaleString()} 条日序列。DM 平台源记录 {Number(meta.rawPlatformRows||0).toLocaleString()} 行，未作经济去重。</p><p data-editable-id="overview-explanation">分期还本券不参与价格回撤排行。同券、同来源及价格口径的窗口内最大观察回撤，或此前低点至后续高点的最大收益率／利差走阔；按幅度排序。首末变化供对照，均非单日变化或投资回报。缺测日不作推算，极端年化值应结合净价和条款核对。</p><label className="flag-toggle"><input type="checkbox" checked={showFlagged} onChange={e=>setShowFlagged(e.target.checked)}/> 显示待核价格点</label><p>当前范围 {flagged.length} 个待核价格源点已单列；默认不用于价格排行和走势。收益率仍保留。</p><section id="comparison"><h2>多主体与债券趋势比较</h2><div className="filters"><MultiPicker label="比较债券" items={bondChoices} values={selectedBonds} onChange={setSelectedBonds}/><Choice label="来源" value={comparisonSource} onChange={setComparisonSource}><option value="auto">每券覆盖最多的单一来源</option><option value="valuation">独立估值</option><option value="dm">DM 平台</option><option value="all">全部来源</option></Choice><Choice label="指标" value={comparisonMetric} onChange={setComparisonMetric}><option value="price">价格（来源口径）</option><option value="displayYieldPct">平台成交收益率（口径未统一）</option><option value="ytmPct">到期收益率 %</option><option value="ytePct">行权收益率 %</option><option value="spreadYtmBP">到期基准利差 BP</option><option value="excessYtmBP">到期 AAA 超额 BP</option><option value="excessAAPlusYtmBP">到期 AA+ 超额 BP</option><option value="peerExcessYtmBP">到期二级曲线超额 BP</option><option value="spreadYteBP">行权假设基准利差 BP</option><option value="excessYteBP">行权假设 AAA 超额 BP</option><option value="excessAAPlusYteBP">行权假设 AA+ 超额 BP</option><option value="peerExcessYteBP">行权假设二级曲线超额 BP</option></Choice><Choice label="显示" value={comparisonMode} onChange={setComparisonMode}><option value="raw">原值</option><option value="change">同券起点变化</option></Choice></div><p>每主体选定券是单券观察，不是主体平均。新增主体默认选择当前范围和指标覆盖最多的一只券；之后日期或指标变化不会更换所选券。默认每券显示当前指标覆盖最多的单一来源及口径；可选择全部来源。价格指数以各券各来源首值为 100，并非总回报；收益率变化以 BP 表示。缺失日断线，行权假设不保证赎回。</p>{selectedBonds.length>12&&<p>已选 {selectedBonds.length} 只券，线条较多时建议减少至 8–12 只；所有选择仍保留。</p>}{comparisonRows.some(r=>r.cashflowFlag)&&<p className="cashflow-note">所选券含分期还本：价格未作现金流归一，价格指数不能解读为损益。</p>}{multiRows.some(r=>valid(r.value))?<EvidenceChart id="multi-trend" queryId="series" title={`同一时间轴（${multiDates[0]} 至 ${multiDates[multiDates.length-1]}）`} spec={{type:'line',x:'date',y:'value',series:'seriesLabel',startAtZero:false,stackable:false}} rows={multiRows} sourceRows={comparisonRows} height={320}/>:<p>当前所选券、来源、日期及指标无有效记录；已选券不会自动替换。</p>}<button onClick={()=>csv(comparisonRows)} disabled={!comparisonRows.length}>下载当前比较数据 CSV</button></section><section><h2>主体波动导航</h2><p>每个主体展示当前范围内最大的一条同券、同来源价格回撤案例；这是已观察案例，不是主体价格或风险评分。覆盖日按该主体有效价格观察日期去重，待核价格默认排除。分期还本券不参与回撤案例排序，原价可在详情查看。</p><DataComponent id="issuer-navigation" queryId="series" kind="table" title="主体波动案例" sourceRows={scoped.filter(r=>issuerCases.slice(issuerCurrentPage*10,(issuerCurrentPage+1)*10).some(x=>x.id===r.issuerId))} displayRows={issuerCases.slice(issuerCurrentPage*10,(issuerCurrentPage+1)*10).map(x=>({主体:x.name,波次:x.info?.wave,成交覆盖日:x.coverage?.trade.size||0,估值覆盖日:x.coverage?.valuation.size||0,案例:x.example?.name,来源:x.example?.source,回撤:x.example?.change}))}><div className="scroll" data-reviewed-rows><table><thead><tr><th>主体 / 波次组</th><th>成交 / 估值覆盖日</th><th>案例债券 / 来源</th><th>身份</th><th>峰谷日期</th><th>回撤</th><th>案例观察日</th></tr></thead><tbody>{issuerCases.slice(issuerCurrentPage*10,(issuerCurrentPage+1)*10).map(x=><tr key={x.id} onClick={()=>{setIssuerIds([x.id]);setSelectedBonds(x.example?[x.example.code]:[]);setCode(x.example?.code||'');setSource('all');setKind('all');setCompare('');setLagCode('all');setLagSource('all');setLagQ('all');setLagPage(0);setJumpToDetail(true)}}><td>{x.name}<br/><small>{x.info?.wave||'—'}</small></td><td>{x.coverage?.trade.size||0} / {x.coverage?.valuation.size||0}</td><td>{x.example?`${x.example.name} · ${x.example.source}`:'无可计算的回撤案例'}</td><td>{x.example?(x.example.kind==='valuation'?'独立估值':'成交'):'—'}</td><td>{x.example?`${x.example.peak.date} → ${x.example.trough.date}`:'—'}</td><td>{x.example?`${fmt(x.example.change)}%`:'—'}</td><td>{x.example?.n??'—'}</td></tr>)}</tbody></table></div></DataComponent><p>共 {issuerCases.length} 个主体，第 {issuerCurrentPage+1} / {issuerPages} 页。</p><button disabled={issuerCurrentPage===0} onClick={()=>setIssuerPage(issuerCurrentPage-1)}>上一页</button> <button disabled={issuerCurrentPage+1>=issuerPages} onClick={()=>setIssuerPage(issuerCurrentPage+1)}>下一页</button></section><div className="filters"><Choice label="走阔榜指标" value={rankMetric} onChange={setRankMetric}><option value="ytmPct">到期收益率</option><option value="displayYieldPct">平台成交收益率（未统一到期/行权）</option><option value="spreadYtmBP">国债基准利差</option><option value="excessYtmBP">AAA 超额利差</option><option value="excessAAPlusYtmBP">AA+ 超额利差</option><option value="peerExcessYtmBP">二级曲线超额利差</option><option value="spreadYteBP">行权假设：国债基准利差</option><option value="excessYteBP">行权假设：AAA 超额利差</option><option value="excessAAPlusYteBP">行权假设：AA+ 超额利差</option><option value="peerExcessYteBP">行权假设：二级曲线超额利差</option></Choice></div><SortableRegion id="dashboard:rankings" variant="freeform" className="rank-grid"><SortableItem id="price-rank" label="价格最大观察回撤" kind="table"><Rank title="价格最大观察回撤" items={rankings.price.slice(0,12)} unit="%" onPick={pick} sourceRows={scoped.filter(r=>(showFlagged||!r.priceFlag)&&!r.cashflowFlag&&!bondMap.get(r.code)?.cashflowFlag)}/></SortableItem><SortableItem id="yield-rank" label="收益率及利差最大观察走阔" kind="table"><Rank title="收益率及利差最大观察走阔" items={rankings.yield.slice(0,12)} unit="BP" onPick={pick} sourceRows={scoped}/></SortableItem></SortableRegion></section>
- <section id="detail"><h2 data-editable-id="detail-heading">主体与债券详情</h2><div className="filters"><Choice label="债券" value={selected} onChange={v=>{setCode(v);setSource('all')}}>{codes.map(([c,n])=><option key={c} value={c}>{n} · {c}</option>)}</Choice><Choice label="来源" value={source} onChange={setSource}><option value="all">全部来源</option>{sources.map(s=><option key={s}>{s}</option>)}</Choice><Choice label="数据类型" value={kind} onChange={setKind}><option value="all">成交与估值</option><option value="trade">实际成交</option><option value="valuation">独立估值</option></Choice><Choice label="指标" value={metric} onChange={v=>{setMetric(v);setMode('raw')}}><option value="price">价格（来源口径）</option><option value="ytmPct">到期收益率 %</option><option value="displayYieldPct">平台成交收益率 %（未统一到期/行权）</option><option value="ytePct">行权收益率 %</option><option value="spreadYtmBP">基准利差 BP</option><option value="excessYtmBP">AAA 超额利差 BP</option><option value="excessAAPlusYtmBP">AA+ 超额利差 BP</option><option value="peerExcessYtmBP">二级曲线超额利差 BP</option><option value="spreadYteBP">行权假设：国债基准利差 BP</option><option value="excessYteBP">行权假设：AAA 超额利差 BP</option><option value="excessAAPlusYteBP">行权假设：AA+ 超额利差 BP</option><option value="peerExcessYteBP">行权假设：二级曲线超额利差 BP</option></Choice><Choice label="显示" value={mode} onChange={setMode}><option value="raw">原值</option><option value="change">同券起点变化</option></Choice></div>
- {hasCashflow&&<p className="cashflow-note"><strong>分期还本提示：</strong>所选券包含本金分期偿还安排，原价未作现金流归一；跨还本日价格指数不能解读为损益。<a href="https://static.sse.com.cn/disclosure/bond/announcement/corporate/c/2916506494124753.pdf" target="_blank" rel="noreferrer">查看年报条款</a>；<a href="https://static.sse.com.cn/bond/bridge2/disclosure/announcement/c/202109/018167_20210914_3H5C.pdf" target="_blank" rel="noreferrer">查看债务报告</a>。</p>}<p>所选主体参考曲线：AAA {reference.aaa||'未提供'}；AA+ {reference.aaPlus||'未提供'}。银行主参考为中短票整体市场曲线，并非银行同品种；二级次参照：{(meta.curveNames||[]).find(n=>n.includes('二级资本债'))||'未提供'}。</p><p>{mode==='change'?(metric==='price'?'价格指数以各券各来源首个有效值为 100，并非投资总回报。':'每条曲线减去各自首个有效值，收益率变化以 BP 表示。'):'线条按债券、成交或估值、来源和价格口径区分。'} 首屏多券比较独立于此处单券详情；无观察的日历间隔断线，估值无收益率时显示缺失；平台成交收益率的到期/行权口径未统一，不用于计算基准或超额利差。行权假设并不保证发行人赎回。{metric.includes('spread')||metric.includes('excess')||metric.includes('Excess')?` 参考曲线：${(meta.curveNames||[]).join('；')||'未提供'}。`:''}</p>{chartRows.some(r=>valid(r.value))?<EvidenceChart id="trend" queryId="series" title={`同一时间轴走势（${chartDates[0]||'无数据'} 至 ${chartDates[chartDates.length-1]||'无数据'}）`} spec={{type:'line',x:'date',y:'value',series:'seriesLabel',startAtZero:false,stackable:false}} rows={chartRows} sourceRows={detail} height={340}/>:<p>{detail.some(r=>valid(r.displayYieldPct))&&metric!=='price'?'该范围只有平台展示收益率，尚未核统一到期/行权口径；可切换至平台成交收益率查看，不能据此计算基准或超额利差。':'所选范围无该指标的有效记录。'}</p>}<p>所选记录覆盖 {new Set(detail.map(r=>r.date)).size} 个观察日；不同债券和来源分别展示。{detail.length?` 范围 ${detail[0].date} 至 ${detail[detail.length-1].date}。`:''}</p></section>
- <section><h2>分期还本条款</h2><p>15洛城投债（1580262.IB / 127316.SH）存在分期还本安排；原始价格和收益率保留，未作现金流归一，不参与价格回撤排行和主体回撤案例。<a href="https://static.sse.com.cn/disclosure/bond/announcement/corporate/c/2916506494124753.pdf" target="_blank" rel="noreferrer">年报条款</a>；<a href="https://static.sse.com.cn/bond/bridge2/disclosure/announcement/c/202109/018167_20210914_3H5C.pdf" target="_blank" rel="noreferrer">债务报告</a>。</p></section><section><h2>待核价格源点</h2>{flagged.length?<div className="scroll"><table><thead><tr><th>主体 / 债券</th><th>日期</th><th>来源</th><th>原价格</th><th>收益率 %</th><th>标记</th></tr></thead><tbody>{flagged.map((r,i)=><tr key={i}><td>{r.issuerName} / {r.name} {r.code}</td><td>{r.date}</td><td>{r.source}</td><td>{fmt(r.price,4)}</td><td>{fmt(r.ytmPct,4)}</td><td>{r.priceFlag}</td></tr>)}</tbody></table></div>:<p>当前范围无待核价格源点。</p>}</section><section><h2>日级先后比较</h2><p>日级事后比较使用事件固定窗口，不随上方日期筛选改变。以 T-60 至 T-21 为净价基线；连续 3 个有效观察且跨距不超过 5 个基准观察日后确认。反弹从各自期内最低点回升 q% 基线价计算。正数表示成交先于估值，单位为中债观察日；缺失不能判定先后。阈值与来源重复，不可加总为事件数。公告时刻未知时暂用次日定位；同日锚结果用于敏感性比较，方向不稳健时不作先后结论。</p><div className="filters"><Choice label="债券" value={lagCode} onChange={v=>{setLagCode(v);setLagPage(0)}}><option value="all">全部债券</option>{[...new Map(lagAll.map(r=>[r.code,r.name||r.code])).entries()].map(([c,n])=><option key={c} value={c}>{n} · {c}</option>)}</Choice><Choice label="成交来源" value={lagSource} onChange={v=>{setLagSource(v);setLagPage(0)}}><option value="all">全部来源</option>{[...new Set(lagAll.map(r=>r.source).filter(Boolean))].map(v=><option key={v}>{v}</option>)}</Choice><Choice label="阈值 q" value={lagQ} onChange={v=>{setLagQ(v);setLagPage(0)}}><option value="all">全部阈值及覆盖不足</option>{[0.5,1,3,5].map(v=><option key={v} value={String(v)}>{v}%</option>)}</Choice></div>{lagFiltered.length?<><div className="scroll"><table><thead><tr><th>债券 / 来源</th><th>阶段 / 阈值</th><th>下跌：成交 / 估值</th><th>领先观察日</th><th>反弹：成交 / 估值</th><th>领先观察日</th><th>成交 / 估值观察数</th><th>同日锚点：下跌 / 反弹</th><th>定位敏感性</th><th>状态</th></tr></thead><tbody>{lagFiltered.slice(page*50,(page+1)*50).map((r,i)=><tr key={i}><td>{r.name||r.code} / {r.source}</td><td>{r.phase} / {r.thresholdPct==null?'—':`${r.thresholdPct}%`}</td><td>{r.fallTradeDate||'—'} / {r.fallValuationDate||'—'}</td><td>{r.fallLeadDays??'—'}</td><td>{r.reboundTradeDate||'—'} / {r.reboundValuationDate||'—'}</td><td>{r.reboundLeadDays??'—'}</td><td>{r.tradeObs??'—'} / {r.valuationObs??'—'}</td><td>{r.sameDayFallLeadDays??'—'} / {r.sameDayReboundLeadDays??'—'}</td><td>{r.anchorSensitivity||'—'}</td><td>{r.status}</td></tr>)}</tbody></table></div><p>共 {lagFiltered.length} 行，第 {page+1} / {lagPages} 页。</p><button disabled={page===0} onClick={()=>setLagPage(page-1)}>上一页</button> <button disabled={page+1>=lagPages} onClick={()=>setLagPage(page+1)}>下一页</button></>:<p>当前筛选无日级先后比较记录。</p>}</section>
- <details><summary>来源、方法与期限附录</summary><h3>数据与口径</h3><p>数据截至 {meta.asOf||'未提供'}。{meta.priceMeaning} {meta.missingPolicy}</p><p>来源：{(meta.sources||[]).join('；')||'未提供'}。日频记录是同券同日同来源的聚合观察，不等于成交笔数。</p><p>基准利差为债券收益率减对应期限国债收益率；{meta.benchmarkDefinition||'超额利差的曲线定义未提供。'} AAA、AA+ 为参考曲线，不代表主体实际评级。</p><p>实际参考曲线：{(meta.curveNames||[]).join('；')||'未提供'}。</p><p>{meta.qualityDefinitions?Object.entries(meta.qualityDefinitions).map(([k,v])=>`${k}：${typeof v==='string'?v:JSON.stringify(v)}`).join('；'):null}</p><h3>事件与观点状态</h3>{(snapshot.events||[]).map((e,i)=><p key={i}>{e.date} · {e.wave} · {e.title} · {e.status}</p>)}<h3>主体覆盖</h3>{(snapshot.coverage||[]).filter(c=>!issuerIds.length||issuerIds.includes(c.issuerId)).map(c=><p key={c.issuerId}>{c.name}：成交 {c.tradeStart||'—'} 至 {c.tradeEnd||'—'}，覆盖 {c.tradeDays} 日；估值 {c.valuationStart||'—'} 至 {c.valuationEnd||'—'}，覆盖 {c.valuationDays} 日。</p>)}<h3>期限附录</h3><p>所示为窗口中位数及对应期限观察，曲线名称与支持记录见数据来源；它们并非单券走势。</p>{snapshot.tenorCurves?.length?<><div className="filters"><Choice label="观察组" value={activeTenor} onChange={setTenorCurve}>{tenorOptions.map(v=><option key={v} value={v}>{v}</option>)}</Choice></div><EvidenceChart id="tenor-curves" queryId="tenorCurves" title="1、3、5 年期限观察" spec={{type:'line',x:'date',y:'yieldPct',series:'label',startAtZero:false,stackable:false}} rows={tenorRows.map(r=>({...r,label:`${r.tenor} 年`}))} sourceRows={tenorRows} height={260}/><table><thead><tr><th>期限</th><th>观察日期</th><th>收益率 %</th><th>支持数</th></tr></thead><tbody>{[1,3,5].map(n=>{const found=tenorRows.filter(r=>Number(r.tenor)===n);return found.length?found.map((r,i)=><tr key={`${n}-${i}`}><td>{n} 年</td><td>{r.date}</td><td>{fmt(r.yieldPct,3)}</td><td>{r.observations??'—'}</td></tr>):<tr key={n}><td>{n} 年</td><td>—</td><td>缺失</td><td>—</td></tr>})}</tbody></table></>:<p>1 / 3 / 5 年期限曲线未提供。</p>}</details></article>
-}
-export function DashboardContent() {
-  const {snapshot,reviewedRows}=useDataApp();
-  const adapter=useMemo(()=>snapshot.observatoryManifest
-    ?shardAdapter(snapshot.observatoryManifest,embeddedRequest()):snapshotAdapter(reviewedRows,snapshot.observatoryPreview),[snapshot]);
-  const defaultIds=useMemo(()=>(adapter.preview?PREVIEW_IDS:DEFAULT_IDS).filter(id=>adapter.catalog.some(item=>item.id===id)),[adapter]);
-  const bounds=boundsFor(adapter);
-  const [shared,setShared]=useState(()=>createSharedState(adapter.preview
-    ?{ids:defaultIds,start:'2020-11-02',end:'2020-11-13'}
-    :{ids:defaultIds,bounds}));
-  const [marketRange,setMarketRange]=useState(null);
-  const marketScope=marketRange?{...shared,...marketRange}:shared;
-  const [route,setRoute]=useState(()=>routeFor(window.location.hash));
-  useEffect(()=>{
-    const sync=()=>setRoute(routeFor(window.location.hash));
-    window.addEventListener('hashchange',sync);
-    return ()=>window.removeEventListener('hashchange',sync);
-  },[]);
-  const onMembers=ids=>setShared(prev=>{const keep=new Set(ids);
-    return {...prev,ids:[...ids],hidden:new Set([...prev.hidden].filter(id=>keep.has(id)))}});
-  const onToggle=id=>setShared(prev=>{const hidden=new Set(prev.hidden);
-    if(hidden.has(id))hidden.delete(id);else hidden.add(id);
-    return {...prev,hidden}});
-  const onRange=(start,end)=>setShared(prev=>({...prev,start,end}));
-  const onReset=()=>{
-    setMarketRange(null);
-    setShared(createSharedState({ids:defaultIds,bounds}));
+
+function collectCandidateBondIds(snapshot={}){
+  const ids=new Set();
+  const add=raw=>{
+    if(typeof raw!=='string')return;
+    const trimmed=raw.trim();
+    if(trimmed&&!trimmed.startsWith('curve:'))ids.add(trimmed);
   };
+  const addAll=list=>{
+    if(Array.isArray(list)){
+      for(const item of list)add(item);
+    }
+  };
+  addAll(snapshot?.config?.ids);
+  addAll(snapshot?.config?.hidden);
+  const compare=snapshot?.market?.compare;
+  if(compare&&typeof compare==='object'){
+    add(compare.a);
+    addAll(compare.selected);
+    if(typeof compare.left==='string')add(compare.left.split('|')[0]);
+    if(typeof compare.right==='string')add(compare.right.split('|')[0]);
+  }
+  const chips=snapshot?.chips;
+  if(chips&&typeof chips==='object'){
+    add(chips.selected);
+    if(Array.isArray(chips.groups)){
+      for(const group of chips.groups){
+        addAll(group?.ids);
+      }
+    }
+  }
+  return [...ids];
+}
+
+export function DashboardContent({
+  adapter,
+  dataRevision=0,
+  pendingWorkspace=null,
+  onWorkspaceConsumed,
+  onActiveWorkspaceChange,
+  workspaceSyncEvent=null,
+}){
+  const [meta,setMeta]=useState(null),[metaError,setMetaError]=useState('');
+  const [selectedMap,setSelectedMap]=useState(()=>new Map());
+  const [shared,setShared]=useState(()=>createSharedState({ids:[],bounds:{first:'',last:''},start:'',end:''}));
+  const [marketRange,setMarketRange]=useState(null);
+  const [route,setRoute]=useState(()=>routeFor(globalThis.location?.hash));
+  const metaRef=useRef(null);
+  const selectedMapRef=useRef(selectedMap);
+  selectedMapRef.current=selectedMap;
+
+  const marketStateRef=useRef(null);
+  const chipsStateRef=useRef(null);
+  const restoreSeqRef=useRef(0);
+  const consumedWorkspaceRef=useRef(null);
+
+  const [marketRestoreSignal,setMarketRestoreSignal]=useState(null);
+  const [chipsRestoreSignal,setChipsRestoreSignal]=useState(null);
+  const [activeWorkspace,setActiveWorkspace]=useState(null);
+  const activeWorkspaceRef=useRef(null);
+  activeWorkspaceRef.current=activeWorkspace;
+  const restoringRef=useRef(false);
+  const onWorkspaceConsumedRef=useRef(onWorkspaceConsumed);
+  onWorkspaceConsumedRef.current=onWorkspaceConsumed;
+  const lastSyncSeqRef=useRef(0);
+  const [workspaceDirty,setWorkspaceDirty]=useState(false);
+  const [saveModalOpen,setSaveModalOpen]=useState(false);
+  const [saveModalSnapshot,setSaveModalSnapshot]=useState(null);
+  const [savingWorkspace,setSavingWorkspace]=useState(false);
+  const [saveError,setSaveError]=useState('');
+  const [workspaceBanner,setWorkspaceBanner]=useState(null);
+
+  useEffect(()=>{
+    onActiveWorkspaceChange?.(activeWorkspace);
+  },[activeWorkspace,onActiveWorkspaceChange]);
+
+  useEffect(()=>{
+    if(!workspaceSyncEvent||!workspaceSyncEvent.seq||workspaceSyncEvent.seq===lastSyncSeqRef.current)return;
+    lastSyncSeqRef.current=workspaceSyncEvent.seq;
+    setActiveWorkspace(prev=>{
+      if(!prev||prev.id!==workspaceSyncEvent.id)return prev;
+      if(workspaceSyncEvent.type==='deleted'){
+        setWorkspaceDirty(false);
+        return null;
+      }
+      if(workspaceSyncEvent.type==='updated'&&workspaceSyncEvent.workspace){
+        return {...prev,...workspaceSyncEvent.workspace};
+      }
+      return prev;
+    });
+  },[workspaceSyncEvent]);
+
+  const mergeItems=useCallback(items=>setSelectedMap(previous=>{
+    const next=new Map(previous);for(const item of items||[])if(item?.id)next.set(item.id,item);return next;
+  }),[]);
+  // The selection response carries richer catalog rows than the basket query (term portions and
+  // refreshed post-exercise balance evidence). Merging them keeps 行权余额/期限 evidence fresh
+  // without discarding the basket-only liquidity fields.
+  const mergeSelectionItems=useCallback(items=>setSelectedMap(previous=>{
+    const next=new Map(previous);
+    for(const item of items||[]){
+      if(!item?.id)continue;
+      const existing=next.get(item.id);
+      next.set(item.id,existing?{...existing,...item}:item);
+    }
+    return next;
+  }),[]);
+  useEffect(()=>{
+    let live=true,timer;
+    // Background writes change only the data/facets; keep the current selection, applied
+    // range and draft while reloading metadata for the same mounted dashboard.
+    setMetaError('');
+    async function loadMeta(){
+      for(let attempt=0;attempt<60&&live;attempt++){
+        try{
+          const value=await adapter.getMeta();if(!live)return;
+          metaRef.current=value;setMeta(value);mergeItems([...(value.defaultItems||[]),...(value.curveItems||[])]);
+          const bounds=value.observationBounds?.first?value.observationBounds:value.calendarBounds;
+          const initial=defaultRecentThreeMonthsWindow(bounds);
+          setShared(previous=>(previous.start&&previous.end)
+            ?previous
+            :createSharedState({
+              ids:previous.ids?.length?previous.ids:(value.defaultIds||[]),
+              bounds,
+              start:initial.start,
+              end:initial.end,
+            }));
+          return;
+        }catch(error){
+          if(!live)return;
+          if(attempt===59){setMetaError(error.message||'元数据读取失败');return}
+          await new Promise(resolve=>{timer=setTimeout(resolve,250)});
+        }
+      }
+    }
+    loadMeta();
+    return()=>{live=false;clearTimeout(timer)};
+  },[adapter,mergeItems,dataRevision]);
+  useEffect(()=>{
+    const sync=()=>setRoute(routeFor(globalThis.location?.hash));
+    globalThis.addEventListener?.('hashchange',sync);return()=>globalThis.removeEventListener?.('hashchange',sync);
+  },[]);
+
+  useEffect(()=>{
+    if(!pendingWorkspace||!meta||consumedWorkspaceRef.current===pendingWorkspace)return;
+    consumedWorkspaceRef.current=pendingWorkspace;
+    let live=true;
+    let restoreTimer;
+    (async()=>{
+      try{
+        const availableCurveIds=(meta.curveItems||[]).map(item=>item?.id).filter(Boolean);
+        const rawSnapshot=pendingWorkspace.snapshot||{};
+        const rawCfg=rawSnapshot.config||{};
+        const bounds=meta.observationBounds?.first?meta.observationBounds:meta.calendarBounds;
+        const today=new Date().toISOString().slice(0,10);
+        const safeStart=isValidRange(rawCfg.start,rawCfg.end,{first:'',last:''})
+          ?rawCfg.start
+          :(bounds?.first||today);
+        const safeEnd=isValidRange(rawCfg.start,rawCfg.end,{first:'',last:''})
+          ?rawCfg.end
+          :(bounds?.last||today);
+        const candidateBondIds=collectCandidateBondIds(rawSnapshot);
+        let availableBondIds=new Set();
+        let resolvedItems=[];
+        if(candidateBondIds.length>0){
+          if(typeof adapter?.getSelection==='function'){
+            try{
+              const selectionResult=await adapter.getSelection({
+                ids:candidateBondIds,
+                start:safeStart,
+                end:safeEnd,
+                warmupDays:0,
+                details:false,
+              });
+              if(!live)return;
+              resolvedItems=Array.isArray(selectionResult?.selectedItems)?selectionResult.selectedItems:[];
+              availableBondIds=new Set(resolvedItems.map(item=>item?.id).filter(Boolean));
+            }catch(error){
+              if(!live)return;
+              setWorkspaceBanner({
+                kind:'warn',
+                text:`加载方案「${pendingWorkspace.name}」失败：无法读取本地债券元数据（${error?.message||'请求失败'}）`,
+              });
+              return;
+            }
+          }else{
+            availableBondIds=new Set(
+              [...(meta.defaultItems||[]),...selectedMapRef.current.values()]
+                .filter(item=>item?.id&&item.kind!=='curve')
+                .map(item=>item.id)
+            );
+          }
+        }
+        if(!live)return;
+        if(resolvedItems.length>0){
+          mergeSelectionItems(resolvedItems);
+        }
+        const {snapshot:sanitized,missingBondIds,missingCurveIds}=sanitizeWorkspaceSnapshot(
+          rawSnapshot,
+          availableBondIds,
+          availableCurveIds
+        );
+        const cfg=sanitized.config||{};
+        const ids=Array.isArray(cfg.ids)?cfg.ids:[];
+        const hidden=Array.isArray(cfg.hidden)?cfg.hidden:[];
+        const nextStart=typeof cfg.start==='string'?cfg.start:'';
+        const nextEnd=typeof cfg.end==='string'?cfg.end:'';
+        restoringRef.current=true;
+        // Apply saved config strictly without extending start/end to the latest trading day.
+        setShared(createSharedState({
+          ids,
+          hidden,
+          bounds,
+          start:nextStart,
+          end:nextEnd,
+        }));
+        const nextMarketRange=sanitized.market?.marketRange;
+        setMarketRange(
+          nextMarketRange&&typeof nextMarketRange==='object'&&nextMarketRange.start&&nextMarketRange.end
+            ?{start:nextMarketRange.start,end:nextMarketRange.end}
+            :null
+        );
+        const seq=++restoreSeqRef.current;
+        setMarketRestoreSignal({key:seq,value:sanitized.market??null});
+        setChipsRestoreSignal({key:seq,value:sanitized.chips??null});
+
+        const targetRoute=resolveLandingRoute(pendingWorkspace.landingRoute,pendingWorkspace.sections);
+        setRoute(targetRoute);
+        if(globalThis.location){
+          globalThis.location.hash=`#/${targetRoute}`;
+        }
+
+        setActiveWorkspace(pendingWorkspace);
+        setWorkspaceDirty(false);
+        restoreTimer=setTimeout(()=>{
+          if(live)restoringRef.current=false;
+        },0);
+        const missingParts=[];
+        if(missingBondIds.length>0){
+          missingParts.push(`${missingBondIds.length} 只债券（${missingBondIds.join('、')}）`);
+        }
+        if(missingCurveIds.length>0){
+          missingParts.push(`${missingCurveIds.length} 条基准曲线（${missingCurveIds.join('、')}）`);
+        }
+        if(missingParts.length>0){
+          setWorkspaceBanner({
+            kind:'warn',
+            text:`方案「${pendingWorkspace.name}」已加载；其中 ${missingParts.join('、')} 在本地库中已不存在，已自动忽略`,
+          });
+        }else{
+          setWorkspaceBanner({
+            kind:'ok',
+            text:`方案「${pendingWorkspace.name}」已加载`,
+          });
+        }
+      }finally{
+        if(live)onWorkspaceConsumedRef.current?.();
+      }
+    })();
+    return()=>{
+      live=false;
+      if(restoreTimer)clearTimeout(restoreTimer);
+    };
+  },[pendingWorkspace,meta,adapter,mergeSelectionItems]);
+
+  const markDirty=useCallback(()=>{
+    setWorkspaceDirty(prev=>prev?prev:true);
+  },[]);
+
+  const handleChildStateChange=useCallback(()=>{
+    if(!activeWorkspaceRef.current||restoringRef.current)return;
+    markDirty();
+  },[markDirty]);
+
+  const bondNameMap=useMemo(()=>{
+    const map={};
+    for(const [id,item] of selectedMap.entries()){
+      if(id)map[id]=item?.shortName||item?.name||'';
+    }
+    return map;
+  },[selectedMap]);
+
+  const onMembers=ids=>{
+    setShared(previous=>{
+      const keep=new Set(ids);
+      return {...previous,ids:[...ids],hidden:new Set([...previous.hidden].filter(id=>keep.has(id)))};
+    });
+    if(activeWorkspace)markDirty();
+  };
+  const onToggle=id=>{
+    setShared(previous=>{
+      const hidden=new Set(previous.hidden);
+      if(hidden.has(id))hidden.delete(id);else hidden.add(id);
+      return {...previous,hidden};
+    });
+    if(activeWorkspace)markDirty();
+  };
+  const onRange=(start,end)=>{
+    setShared(previous=>({...previous,start,end}));
+    if(activeWorkspace)markDirty();
+  };
+  const onMarketRange=useCallback(next=>{
+    setMarketRange(next);
+    if(activeWorkspace)markDirty();
+  },[activeWorkspace,markDirty]);
+  const onReset=()=>{
+    const value=metaRef.current;if(!value)return;
+    const bounds=value.observationBounds?.first?value.observationBounds:value.calendarBounds;
+    const initial=defaultRecentThreeMonthsWindow(bounds);
+    setMarketRange(null);setShared(createSharedState({ids:value.defaultIds||[],bounds,start:initial.start,end:initial.end}));
+    if(activeWorkspace)markDirty();
+  };
+
+  const openSaveModal=()=>{
+    const marketSnapshot=marketStateRef.current?{...marketStateRef.current}:undefined;
+    const chipsSnapshot=chipsStateRef.current?{...chipsStateRef.current}:undefined;
+    setSaveModalSnapshot({
+      config:{
+        ids:[...shared.ids],
+        hidden:[...shared.hidden],
+        start:shared.start,
+        end:shared.end,
+      },
+      market:marketSnapshot,
+      chips:chipsSnapshot,
+    });
+    setSaveError('');
+    setSaveModalOpen(true);
+  };
+
+  const handleSaveWorkspace=async({mode,payload})=>{
+    setSavingWorkspace(true);
+    setSaveError('');
+    try{
+      const saved=mode==='update'&&activeWorkspace?.id
+        ?await adapter.updateWorkspace(activeWorkspace.id,payload)
+        :await adapter.createWorkspace(payload);
+      setActiveWorkspace(saved);
+      setWorkspaceDirty(false);
+      setSaveModalOpen(false);
+      setWorkspaceBanner({
+        kind:'ok',
+        text:mode==='update'&&activeWorkspace?.id
+          ?`方案「${saved?.name||payload.name}」已覆盖更新`
+          :`方案「${saved?.name||payload.name}」已保存`,
+      });
+    }catch(error){
+      setSaveError(error?.message||'保存方案失败');
+    }finally{
+      setSavingWorkspace(false);
+    }
+  };
+
+  const marketScope=marketRange?{...shared,...marketRange}:shared;
+  if(metaError)return <article><div className="status-banner warn" role="alert">{metaError}<button className="btn" onClick={()=>globalThis.location?.reload()}>重试</button></div></article>;
+  if(!meta)return <article className="loading" role="status">正在读取本地目录与样本元数据…</article>;
   return <>
-    <nav className="bo-topics" data-nav="topics" aria-label="专题导航">
-      {TOPICS.map(([key,label])=><a key={key} href={`#/${key}`} data-route={key} aria-current={route===key?'page':undefined}>{label}</a>)}
+    <nav className="bo-topics" data-nav="topics" aria-label="专题导航" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}>
+      <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+        {TOPICS.map(([key,label])=><a key={key} href={`#/${key}`} data-route={key} aria-current={route===key?'page':undefined}>{label}</a>)}
+      </div>
+      <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',marginLeft:'auto'}}>
+        {activeWorkspace&&(
+          <span
+            data-active-workspace={activeWorkspace.id||''}
+            title={workspaceDirty?'当前方案有未保存改动':`当前方案：${activeWorkspace.name}`}
+            style={{
+              display:'inline-flex',
+              alignItems:'center',
+              gap:5,
+              fontSize:12,
+              padding:'3px 8px',
+              borderRadius:999,
+              border:'1px solid var(--border)',
+              background:'var(--glass-control, transparent)',
+              color:'var(--secondary)',
+              maxWidth:240,
+              overflow:'hidden',
+              textOverflow:'ellipsis',
+              whiteSpace:'nowrap',
+            }}
+          >
+            <span>当前方案：{activeWorkspace.name}</span>
+            {workspaceDirty&&<span aria-label="有未保存改动" style={{color:'var(--terracotta)',fontSize:10}}>●</span>}
+          </span>
+        )}
+        <button type="button" className="btn primary small" onClick={openSaveModal}>保存快照</button>
+      </div>
     </nav>
+    {workspaceBanner&&(
+      <div
+        className={`status-banner ${workspaceBanner.kind==='warn'?'warn':'ok'}`}
+        role="status"
+        style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,marginBottom:10}}
+      >
+        <span>{workspaceBanner.text}</span>
+        <button type="button" className="btn small" onClick={()=>setWorkspaceBanner(null)}>关闭</button>
+      </div>
+    )}
     <section data-page="config" hidden={route!=='config'} data-range-start={shared.start} data-range-end={shared.end}>
-      <PublicConfig active={route==='config'} adapter={adapter} shared={shared} onMembers={onMembers} onToggle={onToggle} onRange={onRange} onReset={onReset}/>
+      <PublicConfig active={route==='config'} adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} onItems={mergeItems} onMembers={onMembers} onToggle={onToggle} onRange={onRange} onReset={onReset} dataRevision={dataRevision}/>
     </section>
     <section data-page="market" hidden={route!=='market'} data-range-start={marketScope.start} data-range-end={marketScope.end}>
-      <Observatory adapter={adapter} shared={marketScope} active={route==='market'}
-        onToggle={onToggle} onRange={setMarketRange} onUseDefault={marketRange?()=>setMarketRange(null):undefined}
-        defaultStart={shared.start}/>
+      <Observatory adapter={adapter} meta={meta} selectedMap={selectedMap} shared={marketScope} active={route==='market'} onToggle={onToggle} onRange={onMarketRange} onUseDefault={marketRange?()=>onMarketRange(null):undefined} defaultStart={shared.start} onSelectionItems={mergeSelectionItems} dataRevision={dataRevision} marketRange={marketRange} stateRef={marketStateRef} restoreSignal={marketRestoreSignal} onStateChange={handleChildStateChange}/>
     </section>
     <section data-page="chips" hidden={route!=='chips'} data-range-start={shared.start} data-range-end={shared.end}>
-      <ChipsPanel adapter={adapter} shared={shared} active={route==='chips'}/>
+      <ChipsPanel adapter={adapter} meta={meta} selectedMap={selectedMap} shared={shared} active={route==='chips'} dataRevision={dataRevision} stateRef={chipsStateRef} restoreSignal={chipsRestoreSignal} onStateChange={handleChildStateChange}/>
     </section>
+    <SaveWorkspaceModal
+      open={saveModalOpen}
+      onClose={()=>{if(!savingWorkspace)setSaveModalOpen(false);}}
+      onSave={handleSaveWorkspace}
+      activeWorkspace={activeWorkspace}
+      initialSnapshot={saveModalSnapshot}
+      bondNameMap={bondNameMap}
+      currentRoute={route}
+      saving={savingWorkspace}
+      error={saveError}
+    />
   </>;
 }
 export default DashboardContent;

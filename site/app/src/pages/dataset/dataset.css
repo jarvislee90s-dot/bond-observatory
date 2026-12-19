@@ -1,0 +1,75 @@
+/* Dataset browser: directory → applied workbook → delete scope.
+   Layout keeps toolbars and pagers outside their scroll regions and bounds table
+   height so short tables do not leave a large empty block. */
+
+.dataset-page .seg{margin-bottom:14px}
+.dataset-page .card{padding:16px}
+.dir-toolbar{margin-bottom:10px}
+.dir-toolbar label{display:inline-flex;align-items:center;gap:6px;color:var(--text-2);font-size:12px}
+.dir-toolbar input[type="search"]{min-width:230px}
+.dir-sort-btn{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.dir-sort-btn:hover{color:var(--text)}
+.dir-sort-icon{font-size:11px;opacity:.55}
+.dir-sort-icon.is-active{opacity:1;color:var(--terracotta)}
+th.num .dir-sort-btn{justify-content:flex-end;width:100%}
+
+/* Directory selection bar: pending count, applied state and the one primary action. */
+.selection-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;margin-bottom:10px;background:var(--surface-sunken);border:1px solid var(--border);border-radius:10px}
+.selection-summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-2)}
+.selection-summary b{color:var(--text)}
+#root table[data-bonds-table] td button.btn.link{color:var(--text);font-weight:600;padding:0;min-height:0;border:0;background:transparent;text-align:left}
+#root table[data-bonds-table] td.freeze-field{overflow:hidden}
+#root table[data-bonds-table] td.freeze-field button.btn.link{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#root table[data-bonds-table] td button.btn.link:hover{color:var(--terracotta-hover);text-decoration:underline;text-underline-offset:2px}
+
+/* Workbook */
+.workbook-head{align-items:flex-start}
+.workbook-title h2{margin-bottom:2px}
+.workbook-applied{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;margin-bottom:10px;border:1px dashed var(--border-strong);border-radius:9px;background:var(--surface-sunken)}
+.workbook-switch{display:flex;gap:6px;flex-wrap:wrap;align-items:center;min-width:0}
+.workbook-switch-search{width:100%}
+.bond-tag{display:inline-flex;align-items:baseline;gap:6px;max-width:260px;min-height:28px;padding:3px 10px;border:1px solid var(--border);border-radius:var(--r-pill);background:var(--surface-raised);color:var(--text-2);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bond-tag b{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.bond-tag:hover{border-color:var(--border-strong);color:var(--text)}
+.bond-tag[aria-pressed="true"],.bond-tag[aria-selected="true"]{background:var(--surface-selected);border-color:var(--terracotta);color:var(--text);box-shadow:inset 0 0 0 1px var(--terracotta)}
+.bond-tag-list{display:flex;gap:6px;flex-wrap:wrap;list-style:none;margin:0;padding:0}
+.workbook-tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin:0 0 10px;padding:0}
+.workbook-tabs button{display:inline-flex;align-items:center;gap:5px;border:1px solid transparent;border-bottom:2px solid transparent;background:transparent;border-radius:8px 8px 0 0;padding:7px 10px;color:var(--text-2);font-size:12.5px;margin-bottom:-1px;min-height:32px}
+.workbook-tabs button:hover{background:var(--surface-hover);color:var(--text)}
+.workbook-tabs button[aria-pressed="true"]{background:var(--surface-raised);border-color:var(--border);border-bottom-color:var(--terracotta);color:var(--text);font-weight:600}
+.workbook-tabs .tab-note{font-size:10px;color:var(--warn);background:var(--pill-warn-bg);border-radius:var(--r-pill);padding:0 5px}
+.workbook-dates{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-sunken)}
+.workbook-dates label{display:inline-flex;align-items:center;gap:6px;color:var(--text-2);font-size:12px}
+.workbook-dates.static-date{margin-top:-2px}
+.workbook-error{margin-bottom:10px}
+.workbook-empty{padding:8px}
+.workbook-empty .empty-state{padding:42px 20px}
+
+/* Delete scope */
+.delete-panel .btn-row{align-items:center}
+.delete-panel label{display:inline-flex;align-items:center;gap:6px;color:var(--text-2);font-size:12px}
+
+/* Form fields inside the workbook keep a stable 32px rhythm. */
+.dataset-page .label-check{font-size:12.5px}
+
+@media(max-width:900px){
+  .selection-bar{align-items:flex-start}
+  .workbook-head{flex-direction:column;align-items:stretch}
+  .dataset-page .card{padding:12px}
+}
+
+/* Narrow windows shrink the frozen identifying column so it cannot cover the
+   numeric area; the checkbox column stays at its natural width. */
+/* The checkbox column is narrower than a text column, so it gets its own padding. */
+#root table[data-bonds-table] .freeze-col-0{padding-left:8px;padding-right:4px}
+@media(max-width:760px){
+  #root table[data-bonds-table]{--freeze-width:150px}
+}
+
+/* 基本要素: vertical field view (field name / raw field / value / unit). */
+.field-view-scroll{overflow:auto;max-height:min(60vh,620px);border:1px solid var(--border);border-radius:10px;background:var(--surface-raised)}
+table.field-view{width:100%;table-layout:auto}
+table.field-view th[scope="row"]{background:var(--surface-sunken);color:var(--text-2);font-weight:600;white-space:nowrap;width:1%;position:static;border-right:1px solid var(--border)}
+table.field-view td{white-space:normal;word-break:break-word;min-width:180px}
+table.field-view td code{white-space:nowrap}
+table.field-view td.num{white-space:nowrap}

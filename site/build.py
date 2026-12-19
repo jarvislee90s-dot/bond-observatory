@@ -1,4 +1,4 @@
-import argparse, gzip, hashlib, json, os, shutil, tempfile, subprocess, re, sys
+import argparse, gzip, hashlib, io, json, os, shutil, tarfile, tempfile, subprocess, re, sys
 from collections import defaultdict
 from itertools import groupby
 from pathlib import Path
@@ -12,6 +12,27 @@ STATIC_FILES = ('index.html', '_worker.js', '_routes.json', '_headers', '404.htm
                 'robots.txt', 'appendix/legacy.html.gz')
 SHARD_PATH = re.compile(r'data/[A-Za-z0-9][A-Za-z0-9_-]*\.json')
 SNAPSHOT_PATH = re.compile(r'snapshot\.([a-f0-9]{64})\.json')
+
+# The public site is built with the retired Data App shell. Its source is no longer
+# part of the production frontend, so recover it from git history (or an explicit
+# offline directory) into a throwaway directory for the duration of one build.
+LEGACY_APP_SOURCE_ENV = 'BOND_OBS_LEGACY_APP_SOURCE'
+LEGACY_APP_REF_ENV = 'BOND_OBS_LEGACY_APP_REF'
+# Last public commit that still ships the complete Data App shell. Used only
+# when the shell is no longer reachable from HEAD (for example a shallow clone).
+LEGACY_APP_BASELINE = '9cf195055450f2412034e09c37f74b247de12340'
+LEGACY_APP_FILES = (
+    'index.html', 'package.json', 'package-lock.json', 'protected-runtime.json',
+    'scripts/verify-protected-runtime.mjs', 'src/data.json', 'src/main.jsx', 'src/theme.css',
+)
+LEGACY_APP_DIRECTORIES = ('src/content',)
+LEGACY_SOURCE_PATH = 'site/app'
+SOURCE_EXCLUDES = {
+    '.chip', '.data-app-assets', '.data-app-offline', '.git', '.pytest_cache', '.tmp', '.venv',
+    '__pycache__', 'dist', 'dist-cloud', 'dist-local', 'node_modules', 'playwright-report',
+    'test-results',
+}
+SOURCE_EXCLUDED_FILES = {'.DS_Store'}
 
 def digest(data): return hashlib.sha256(data).hexdigest()
 def encode(obj): return json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
@@ -45,22 +66,147 @@ def fill_missing(target, incoming):
             fill_missing(target[key], value)
 
 def data_app_builder() -> Path:
+    """Locate the installed Data App builder used by the legacy static release."""
+    explicit = os.environ.get('DATA_APP_BUILDER')
     plugin = Path.home()/'.codex/plugins/cache/openai-curated-remote/data-analytics'
-    installed = sorted(plugin.glob('*/scripts/data-app.mjs'), reverse=True)
-    default = installed[0] if installed else plugin/'1.1.0-exp-homepage/scripts/data-app.mjs'
-    builder = Path(os.environ.get('DATA_APP_BUILDER') or default)
-    if not builder.is_file():
-        raise FileNotFoundError(f'Data App builder not found: {builder}')
-    return builder
+    candidates = [Path(explicit).expanduser()] if explicit else []
+    if plugin.is_dir():
+        candidates.extend(sorted(plugin.glob('*/scripts/data-app.mjs'), reverse=True))
+        candidates.extend(sorted(plugin.glob('*/output_formats/html/scripts/data-app.mjs'), reverse=True))
+    candidates.append(plugin/'1.1.0-exp-homepage/scripts/data-app.mjs')
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        'Data App builder not found; set DATA_APP_BUILDER to the installed data-app.mjs path')
+
+
+def _validate_legacy_source(path: Path) -> Path:
+    path = path.expanduser().resolve()
+    missing = [name for name in LEGACY_APP_FILES if not (path/name).is_file()]
+    missing += [name for name in LEGACY_APP_DIRECTORIES if not (path/name).is_dir()]
+    if missing:
+        raise ValueError(f'legacy Data App source is incomplete: {path} (missing {", ".join(missing)})')
+    return path
+
+
+def _copy_source_tree(source: Path, destination: Path) -> None:
+    for directory, names, files in os.walk(source):
+        names[:] = [name for name in names if name not in SOURCE_EXCLUDES]
+        for name in names + files:
+            if name in SOURCE_EXCLUDES or name in SOURCE_EXCLUDED_FILES:
+                continue
+            entry = Path(directory)/name
+            if entry.is_symlink():
+                raise ValueError(f'legacy Data App source must not contain symlinks: {entry}')
+    shutil.copytree(
+        source, destination, symlinks=False,
+        ignore=lambda _directory, names: {
+            name for name in names if name in SOURCE_EXCLUDES or name in SOURCE_EXCLUDED_FILES
+        },
+    )
+
+
+def _extract_legacy_ref(ref: str, destination: Path) -> Path:
+    archive = subprocess.run(
+        ['git', 'archive', '--format=tar', ref, LEGACY_SOURCE_PATH],
+        cwd=ROOT, check=True, capture_output=True,
+    ).stdout
+    members = []
+    with tarfile.open(fileobj=io.BytesIO(archive), mode='r:') as bundle:
+        for member in bundle.getmembers():
+            parts = tuple(part for part in member.name.split('/') if part)
+            if len(parts) < 3 or parts[:2] != ('site', 'app'):
+                continue
+            if any(part in ('.', '..') for part in parts) or member.issym() or member.islnk():
+                raise ValueError(f'unsafe legacy Data App archive entry: {member.name}')
+            members.append((member, parts))
+        for member, parts in members:
+            target = destination.joinpath(*parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source = bundle.extractfile(member)
+                if source is None:
+                    raise ValueError(f'unreadable legacy Data App archive entry: {member.name}')
+                with source, target.open('wb') as handle:
+                    shutil.copyfileobj(source, handle)
+    return destination/'site'/'app'
+
+
+def _legacy_ref_with_source(anchor: str) -> str:
+    """Return the newest commit reachable from `anchor` that still carries the shell."""
+    history = subprocess.run(
+        ['git', 'rev-list', anchor, '--', f'{LEGACY_SOURCE_PATH}/protected-runtime.json'],
+        cwd=ROOT, check=True, capture_output=True, text=True,
+    ).stdout.split()
+    for revision in history:
+        present = subprocess.run(
+            ['git', 'cat-file', '-e', f'{revision}:{LEGACY_SOURCE_PATH}/protected-runtime.json'],
+            cwd=ROOT, capture_output=True,
+        )
+        if present.returncode == 0:
+            return revision
+    return ''
+
+
+def legacy_app_source(destination: Path) -> Path:
+    """Materialize the retired Data App shell outside the production frontend tree.
+
+    Priority: an explicit offline directory, an explicit git ref, the newest
+    historical commit that still contains the shell, then the current tree only
+    when it still carries the complete legacy layout. Dependencies, build output
+    and local caches are always excluded so nothing from a developer's working
+    copy leaks into the public release.
+    """
+    explicit = os.environ.get(LEGACY_APP_SOURCE_ENV)
+    if explicit:
+        app = destination/'app'
+        _copy_source_tree(_validate_legacy_source(Path(explicit)), app)
+        return _validate_legacy_source(app)
+    ref = os.environ.get(LEGACY_APP_REF_ENV)
+    try:
+        if ref:
+            resolved = subprocess.run(
+                ['git', 'rev-parse', '--verify', f'{ref}^{{commit}}'],
+                cwd=ROOT, check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            resolved = _legacy_ref_with_source(resolved)
+        else:
+            resolved = _legacy_ref_with_source('HEAD')
+            if not resolved:
+                # Shallow or rewritten history: fall back to the pinned public
+                # commit that still contains the complete shell.
+                probe = subprocess.run(
+                    ['git', 'cat-file', '-e', f'{LEGACY_APP_BASELINE}:{LEGACY_SOURCE_PATH}/protected-runtime.json'],
+                    cwd=ROOT, capture_output=True,
+                )
+                if probe.returncode == 0:
+                    resolved = LEGACY_APP_BASELINE
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise FileNotFoundError(
+            f'cannot recover the legacy Data App source from git; set {LEGACY_APP_SOURCE_ENV} '
+            f'to an offline copy or {LEGACY_APP_REF_ENV} to a commit') from error
+    if resolved:
+        return _validate_legacy_source(_extract_legacy_ref(resolved, destination))
+    current = ROOT/LEGACY_SOURCE_PATH
+    if all((current/name).is_file() for name in LEGACY_APP_FILES):
+        app = destination/'app'
+        _copy_source_tree(current, app)
+        return _validate_legacy_source(app)
+    raise FileNotFoundError(
+        f'legacy Data App source is not in history or the working tree; set {LEGACY_APP_SOURCE_ENV} '
+        f'to an offline copy')
 
 
 def compile_app(stage: Path, manifest: dict) -> None:
     snap = next(stage.glob('snapshot.*.json')); snapshot=read(snap); snapshot['observatoryManifest']=manifest; snapshot.setdefault('meta', {})['releaseIdentity']=digest(encode(manifest))
-    source=read(ROOT/'site/app/src/data.json')
-    if source.get('buildStatus'): snapshot['buildStatus']=source['buildStatus']
-    app = stage.parent / (stage.name + '-app')
+    work = Path(tempfile.mkdtemp(prefix='.bond-legacy-app-', dir=stage.parent))
     try:
-        shutil.copytree(ROOT / 'site/app', app)
+        app = legacy_app_source(work)
+        source=read(app/'src/data.json')
+        if source.get('buildStatus'): snapshot['buildStatus']=source['buildStatus']
         (app/'src/data.json').write_bytes(encode(snapshot))
         builder = data_app_builder()
         subprocess.run([os.environ.get('NODE', 'node'), str(builder), 'build', '--project-dir', str(app), '--separate-data'], check=True)
@@ -69,7 +215,7 @@ def compile_app(stage: Path, manifest: dict) -> None:
         shutil.copy2(app/'dist/index.html',stage/'index.html')
         shutil.copy2(app/'dist'/info['snapshot']['path'],stage/info['snapshot']['path'])
     finally:
-        if app.exists(): shutil.rmtree(app)
+        shutil.rmtree(work, ignore_errors=True)
 
 def build(imports: Path, output: Path, published: set[str] | None = None, *, bond_files=False, valuation_overrides=None,
           curve_workbook=None, curve_target=None, issue_methods=None, observation_windows=None) -> None:

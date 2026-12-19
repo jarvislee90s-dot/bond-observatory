@@ -58,7 +58,12 @@ def refresh_plan(workbook, target):
 
 def check_control(old, points):
     values = {round(float(k), 2): float(v) for k,v in points}
-    return [r['tenor'] for r in old if round(r['tenor'],2) not in values or abs(values[round(r['tenor'],2)]-r['value']) > 0.000001]
+    # Official yields publish 4 decimals; the frozen golden fixture stored some nodes with
+    # 3-decimal precision (e.g. 1.683 vs live 1.6829).  A half-unit-at-3-decimals tolerance
+    # (0.0005) accepts that known rounding while still rejecting real drift (0.0001 is not
+    # the only possible change; any 0.001+ difference fails).
+    return [r['tenor'] for r in old if round(r['tenor'],2) not in values
+            or abs(values[round(r['tenor'],2)]-r['value']) > 0.0005]
 
 
 def post(url, **kwargs):

@@ -1,122 +1,139 @@
-# 信用事件行情图览
+<div align="center">
 
-Bond Observatory 用于回看信用债的成交、估值、换手和价格分布。网页面向日常研究，Excel 保存同一批发布数据，便于复核和继续分析。
+<img src="site/app/src/assets/bond-observatory-icon.svg" width="88" height="88" alt="Bond Observatory Logo" />
 
-[打开正式站](https://bond-observatory.pages.dev/) · [阅读产品说明书](doc/产品说明书.md) · [下载 PDF](doc/行情图览-产品说明书.pdf) · [查看取数规则](skills/bond-observatory-import/SKILL.md)
+# Bond Observatory（信用事件行情图览）
+
+**本地优先的信用债投研桌面终端**
+
+一站式整合信用债 **DM 逐笔成交 / 每日估值**、**Wind 银行间日量价** 与 **中债基准曲线**——从选券采集、行情量价对比、筹码分布复盘，到自选方案保存、中文 Excel 导出与只读 AI MCP 接入，全部在本地 SQLite 中完成。
+
+[![Release](https://img.shields.io/github/v/release/jarvislee90s-dot/bond-observatory)](https://github.com/jarvislee90s-dot/bond-observatory/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jarvislee90s-dot/bond-observatory/total)](https://github.com/jarvislee90s-dot/bond-observatory/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue)](https://github.com/jarvislee90s-dot/bond-observatory/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[核心亮点](#为什么是-bond-observatory) · [功能一览](#功能一览) · [界面预览](#界面预览) · [快速开始](#快速开始) · [AI / MCP 接入](#ai--mcp-只读接入opencode-等) · [更新日志](CHANGELOG.md)
+
+<br />
+
+<img src="docs/images/01-market-and-volume.png" width="880" alt="Bond Observatory 行情比较与量能视图" />
+
+</div>
+
+---
+
+## 为什么是 Bond Observatory
+
+- **开箱即用，免配 Python 环境**——基于 [Tauri v2](https://v2.tauri.app/) + [React 19](https://react.dev/) + 内置 PyInstaller Sidecar 打包为原生 Windows / macOS 安装包；冷启动内置 24 只信用债样本库与 2027 兜底日历，打开即看。
+- **口径透明，不糊弄人**——严格区分到期收益率（`YTM`）与行权收益率（`YTE`）、存续余额统一换算为「万元」、银行间 `NO_TRADE`（确认无成交）不误报缺数，数据来源与插值锚点全部可溯源。
+- **把复杂组合存成「自选方案」**——选券、基准曲线、观察窗口、行情参数、自定义图例分组与筹码多组配置一键保存快照，附带名称、时间与研究注释，支持置顶、检索与单方案 JSON 分享给同事。
+- **人机两用的统一导出**——支持自由多选/单选任意业务表导出 `.xlsx`，自动生成 **中文 Sheet 名 + 第 1 行中文表头 + 第 2 行英文变量名 + 「字段字典」工作表**（含数据源、单位与口径说明），既适合人工复核，也能无损导回或喂给脚本。
+- **本地活库直连 AI（零 API Key 门槛）**——内置只读 SQLite MCP Server 与 3 套投研 Skill 模板；在「设置」一键复制配置接入 OpenCode 等外部 Agent，免配 API Key、免装本地 Skill，且内核级只读白名单保护绝不写坏数据。
+- **数据完全留在自己硬盘**——支持自定义存储目录（如迁移到 `D:` / `E:` 盘）与 SHA-256 逐字节安全校验迁移，自动保留旧目录备份。
+
+---
 
 ## 功能一览
 
-| 功能区 | 可以看什么 |
-| --- | --- |
-| 债券篮 | 按发行人、期限等条件选券，按指定区间的成交活跃度排序。 |
-| 行情 | 比较成交、估值和基准利差，查看剩余期限与逐笔明细。 |
-| 量能 | 按券或按主体查看成交面额、换手率和相对放量。 |
-| 同日比较 | 对照同一天的净价与收益率差，并核对两边的取值。 |
-| 筹码分布 | 查看成交面额集中在哪些价格档，支持多券分组对照。 |
+| 模块 | 核心能力 |
+| :--- | :--- |
+| 📈 **分析看板** | 公共配置选券（支持 5 万券级分页检索与流动性排序）、行情比较（净价 / 收益率 / 中债利差、散点 / 箱线 / 中位数、PCHIP 插值、悬停浮窗与动态参考线）、量能柱状图（换手率 / 成交面额 / 相对放量 + MA5/MA10 浮窗）、同日比较与逐笔明细。 |
+| 🧱 **筹码分布** | 单券日均价与分档筹码峰图（VWAP、主峰、90% 成交区间、筹码龄新旧分层、95% 主区间聚焦），以及多券分组独立观察窗口对照。 |
+| 📌 **自选方案** | 看板右上角一键「保存快照」（支持覆盖更新 / 另存为、按需勾选子页），独立「自选方案」管理页支持搜索、置顶、一键恢复（含缺失券级联清洗提示）、编辑、复制与单方案 JSON 导入/导出分享。 |
+| ⬇️ **数据导入** | 按发行人关键词检索或批量粘贴代码圈定名单，执行前只读风险与耗时预估；支持 `DM + Wind` 完整模式与 `仅 DM` 极速模式、断点续传、风控人工接管（`PAUSED_CAPTCHA`）及 Wind 标准模板补数。 |
+| 🗂️ **数据集浏览器** | 6 张债券子表 + 3 张公共参考表分页检视、动态排序与日期过滤；统一「导入 / 导出数据」抽屉（默认推荐 `.xlsx` 双行中英表头 + 字段字典，原生「另存为」与打开文件夹）、`.sqlite` 团队数据包差量合入。 |
+| ⚙️ **设置与 AI MCP** | 双皮肤切换（`claude-paper` / `codex-crisp`）、自定义存储目录与 SHA-256 安全迁移、DM 浏览器缓存清理、12 张本地表中文化行数概览、中债曲线直拉、以及 **AI / MCP 只读接入一键复制**。 |
 
-![行情比较界面，展示多券走势、主体图例和行情浮窗](doc/assets/02-market.png)
+---
 
-*行情比较可在同一时间轴上查看多只券，并悬浮读出日期、净价和剩余期限。*
+## 界面预览
 
-![筹码分布界面，展示万科组和华发组各自的成交价格分布](doc/assets/07-chips-groups.png)
+### 1. 行情比较与量能视图
+同一时间轴叠加多只债券与中债基准曲线，支持中位数 / 箱线 / 散点切换、PCHIP 插值、自定义图例分组及跟随式悬停浮窗。
 
-*筹码分布可按组对照价格区间。各组的成交面额以相应刻度为准。*
+<img src="docs/images/01-market-and-volume.png" width="880" alt="行情比较与量能视图" />
 
-选券、日期设置、指标切换和导出步骤见 [PDF 产品说明书](doc/行情图览-产品说明书.pdf)。
+### 2. 筹码分布（单券 & 分组对照）
+展示成交面额在各价格档位的分布峰形，自动计算 VWAP、主峰与 90% 成交区间，支持按筹码龄分层着色与多分组并排对比。
 
-## 当前发布
+<img src="docs/images/02-chips-distribution.png" width="880" alt="筹码分布视图" />
 
-`data/releases/current-release.txt` 指向本地正式网页包。同一发布目录保存网页分包、覆盖验收、缺口清单和线上发布回执。`output/` 只留最新版全量 Excel。本说明对应发布号 `4a1c7fc6`，包含 1,141 只债券，快照目标截止日为 2026-11-26。单券的目标观察窗口以债券目录为准。
+### 3. 数据导入与采集预估
+通过发行人检索或批量粘贴快速圈定券池，执行前展示动作统计与耗时预估，支持断点续传与无 Wind 优雅降级。
 
-## 目录结构
+<img src="docs/images/03-data-import.png" width="880" alt="数据导入与采集方案" />
 
-| 路径 | 用途 |
-| --- | --- |
-| [doc/](doc/) | 面向使用者的说明书及界面配图 |
-| [清单/](清单/) | 取数模板及填充操作 |
-| [workflow/](workflow/) | 取数、标准化、覆盖核对和导出 |
-| `data/base/`、`data/imports/`、`data/store/` | 冻结基线、按券和区间提交的增量及源证据、SQLite 明细库 |
-| [site/](site/) | 展示源码和网页构建入口 |
-| `data/releases/` | 当前正式网页、版本指针和验收回执 |
-| `.work/`、`evidence/`、`output/` | 暂存与本地候选、验收证据、最新版全量 Excel |
-| [skills/](skills/) | 主体选券、取数和发布验收的操作约定 |
+### 4. 本地数据集浏览器与统一导出
+逐券查阅 6 张原始工作表与 3 张公共参考表，统一导出带中文表头与字段字典的 Excel，或用 `.sqlite` 数据包在团队间无损流转。
 
-### 环境依赖
+<img src="docs/images/04-dataset-browser.png" width="880" alt="本地数据集浏览器" />
 
-| 用途 | 本机需要准备的软件 |
-| --- | --- |
-| 在线查看 | 浏览器，直接打开正式站。 |
-| 本地启动或导出 | Windows、Python 3.12 项目环境。预览还需要 Node.js 和 npm，首次启动通过 `npx` 获取固定版本的 Wrangler。 |
-| 采集 DM 与 Wind 数据 | Chrome、可用的 DM 账号，以及安装并登录了 Wind 插件的 Microsoft Excel。补采冻结范围外的交易日历时需要 WindPy。 |
-| 重新构建或正式发布 | Node.js 和本机 Data App 构建器。正式发布另需已登录且有权限的 Wrangler。 |
+### 5. 账号配置、自定义存储与 AI / MCP 只读接入
+一站式管理本地数据库目录迁移、DM / Wind 数据源连接状态，以及一键复制 OpenCode MCP 配置。
 
-公开仓库提供源码、空白取数模板和产品说明书。本地预览已有数据需要可用的正式网页包，重新构建业务数据需要按上述目录放置经过审核的本地数据基线和增量。真实账号、会话、全量数据及原始取数证据由各自工作环境保管。
+<img src="docs/images/05-settings-and-mcp.png" width="880" alt="账号配置与 MCP 只读接入" />
 
-## 本地启动
+---
 
-双击 [启动图览.cmd](启动图览.cmd)。终端显示 `Ready` 后，按 `B` 或打开 [本地图览](http://127.0.0.1:8788/)。查看时保留终端窗口，退出时按 `Ctrl+C`。脚本使用项目的 Python 环境解析正式发布包，并通过 Node.js 的 `npx` 启动 Wrangler 4.160.1。
+## 快速开始
 
-预览其他构建时，在项目目录运行 `启动图览.cmd "<候选目录>\pages"`。直接运行 `site/build.py` 生成的构建可用 `启动图览.cmd dist` 打开。
+### 方式一：直接下载安装包（推荐）
 
-## 取数与导出
+前往 [Releases 页面](https://github.com/jarvislee90s-dot/bond-observatory/releases/latest) 下载对应平台安装包：
 
-取数环境使用 Windows、Python 3.12、Chrome、已登录的 DM 和 Wind Excel。已有 `.venv` 可复用，新环境运行：
+- **Windows (x64)**：`Bond Observatory_*_x64-setup.exe` 或 `.msi`
+- **macOS (Apple Silicon)**：`Bond Observatory_*_aarch64.dmg`
+
+安装后直接打开即可浏览内置样本库；如需拉取自己的新债券数据，在「设置」页配置 DM 账号（Windows 下如需银行间日量价，本机需已安装并登录 Wind Excel 插件）。
+
+> 首次打开提示「未签名应用」时：Windows 点击「更多信息 → 仍要运行」；macOS 在「系统设置 → 隐私与安全性」中允许打开。
+
+### 方式二：从源码运行（开发者）
+
+环境要求：Python 3.12、Node.js 22、Rust（1.77+）。
 
 ```powershell
+# 1. 创建 Python 虚拟环境并安装后端依赖
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 2. 安装前端依赖
+npm --prefix site/app ci
+
+# 3. 编译本地 Python Sidecar
+npm run sidecar:build
+
+# 4. 启动 Tauri 桌面端开发模式
+npm run tauri:dev
 ```
 
-本项目自己的 `.env` 保存 DM 和 YY 账号设置，变量名见 [环境变量模板](.env.example)。图览默认从该文件读取 DM 账号，会话留在 `.private/dm/`。采集所需的 DM 和 Wind Python 组件已随 [workflow/vendor/](workflow/vendor/) 保存。需要接入已有 DM 会话时，可显式设置 `DM_HISTORY_ROOT`。Wind 依赖本机已登录的 Excel 插件，超出冻结日历区间时还需本机 WindPy，非默认安装位置可设 `WINDPY_DIR`。YY 账号供独立调研使用。
+---
 
-1. 在[取数模板](清单/代码更新与全套数据模板.xlsx)的「请求清单」第 3 行起填完整市场代码和区间，关闭工作簿后运行 [一键导入.cmd](一键导入.cmd)。空日期沿用模板默认值，全量刷新时显式填写目标日。按发行人增补时先按[优选规则](skills/bond-observatory-import/SKILL.md#按主体增补时如何优选债券)核对范围。
-2. 「请求清单」记录本批执行区间，「债券目录」L、M 列记录各券目标观察窗口，N 列记录已核发行方式。每次取数对照目录和请求的最晚日期检查市场日历与基准曲线。完整数据源规则、补位和曲线参数见[取数技能](skills/bond-observatory-import/SKILL.md)。
-3. 核对批次「覆盖验收.json」「覆盖缺口.csv」。一键导入以当前正式网页包为底，用同版 Excel 核对目录窗口，将本批已提交的标准数据合入候选包。通过验收后，候选的网页和全量 Excel 一起保存在 `.work/候选发布包/`。入口读取模板里的「请求清单」，本批取数结果另存到暂存目录。详细阶段与字段见[数据模板与填充流程](清单/数据模板与填充流程.md)。
+## AI / MCP 只读接入（OpenCode 等）
 
-预览、取得同一批候选的全量 Excel：
+Bond Observatory 内置了零外部依赖的 **只读 stdio MCP Server**，并自带 3 套投研分析 Skill（`bond_liquidity_review`、`credit_spread_comparison`、`workspace_quick_brief`）。
 
-```powershell
-.\一键导入.cmd
-.\启动图览.cmd --candidate
-.\导出数据.cmd --candidate
-```
+1. 打开桌面端 **「设置」→「AI / MCP 只读接入（OpenCode 等）」**；
+2. 点击 **「一键复制 OpenCode MCP 配置」**；
+3. 粘贴到你的 `opencode.json` 的 `mcp` 字段中即可生效——**无需配置额外 API Key，也无需手动拷贝 Skill 文件**。
 
-后两个入口不带参数时仍读取正式版。候选验收失败时保留上一次成功的候选指针。增量取数沿用已发布的网页界面，改动前端源码时使用下方完整构建入口。
+MCP 提供的 7 个只读/导出工具：
+- `list_tables` / `get_schema_dictionary`：查看表结构、中英文字段、单位与口径警告
+- `list_saved_workspaces`：直接读取你在软件里保存的「自选方案」
+- `run_readonly_sql`：内核级 `?mode=ro` + `set_authorizer` 白名单保护（仅允许 9 张业务表与 `schema_meta`，自动拦截写操作与超长查询）
+- `export_query_to_xlsx`：将分析结果直接导出为带双行中英表头的 Excel（禁闭在 `<data_dir>/exports/` 目录内）
+- `list_skills` / `get_skill`：按需拉取内置投研分析方法与报告模板
 
-双击 [导出数据.cmd](导出数据.cmd) 会核对当前发布快照和 Excel 哈希，然后把全量双语 Excel 和回执复制到 `.work/导出/` 下的本次目录。用 `--full` 可重新生成，或指定候选包；按券导出使用 SQLite：
+---
 
-```powershell
-.\导出数据.cmd --full --published "<候选目录>\pages" --output ".work/导出/本批全量.xlsx"
-.\导出数据.cmd --code 148438.SZ --start 2025-02-01 --end 2025-02-28
-```
+## 路线图
 
-按券导出从 SQLite 读取，支持 `--format csv`。全量导出以网页快照为准，单表接近 94 万行时提示容量。
+- [x] **v0.1.0**：Windows / macOS 原生桌面客户端、DM + Wind 增量采集与模板补数、分析看板与筹码分布、自定义存储安全迁移、统一中文 Excel 导出、自选方案保存与恢复、只读 SQLite MCP 工具层。
+- [ ] **后续规划（[#2](https://github.com/jarvislee90s-dot/bond-observatory/issues/2)）**：极简终端 Agent Harness 封装、桌面端内嵌 AI 投研对话台、云端公开只读版与一键同步。
 
-## 构建与发布验收
+---
 
-在项目目录运行：
+## 开源协议
 
-```powershell
-.\.venv\Scripts\python.exe site/build.py --bond-files
-.\启动图览.cmd dist
-```
-
-构建需要 Node.js 和本机安装的 Data App 构建器，必要时可指定 `NODE`、`DATA_APP_BUILDER`。单券日序列和逐笔明细分别打包，网页按所选债券和功能加载。正式发布前核对 Excel 回执、首页快照和数据分包，浏览器抽查行情、明细和筹码。
-
-获授权后，在本项目目录发布已验收的包：
-
-```powershell
-npx.cmd --yes wrangler@4.160.1 pages deploy "<本次通过验收的 pages 目录>" --project-name bond-observatory --branch main
-```
-
-发布后核对正式域名的首页、快照和样本分包，记录发布编号，再更新本地指针及同快照 Excel。
-
-## 历史兼容
-
-旧工作流 `workflow.import_bond`、`workflow.batch_import` 和旧候选用于复查历史批次。旧单券命令示例：
-
-```powershell
-.\.venv\Scripts\python.exe -m workflow.import_bond 102682614.IB --start 2026-10-23 --end 2026-10-30
-```
-
-旧流程使用 Wind 估值。当前批次优先使用经核验的 DM 中债独立估值。历史取数和发布材料位于对应的本地工作区。
+本项目基于 [MIT License](LICENSE) 开源。

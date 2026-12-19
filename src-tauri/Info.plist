@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- macOS shows this text in the Automation consent dialog. The Wind driver controls
+       Microsoft Excel through AppleScript to read the licensed Wind cells; without the
+       declaration the first query fails with a -1743 error and no usable explanation. -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Bond Observatory 需要控制 Microsoft Excel 以读取本机已授权的 Wind 行情与存量数据；仅操作自建的临时工作簿，不会修改你已打开的文件。</string>
+</dict>
+</plist>
