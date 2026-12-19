@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {isValidRange,parseDateInput} from './workspaceState.js';
+import {defaultRecentThreeMonthsWindow} from '../../../pages/import/dateRange.js';
 
 export function ObservationRange({label,value,bounds,selectableBounds,onChange,onUseDefault,onReset,applyLabel='应用日期',children,draftOverride}) {
   const {start,end}=value;
@@ -47,7 +48,8 @@ export function ObservationRange({label,value,bounds,selectableBounds,onChange,o
       <button type="button" onClick={()=>apply({start:bounds.first,end:bounds.last})}>全区间</button>
       {onUseDefault&&<button type="button" onClick={()=>{setDraft({start,end});setError('');onUseDefault();}}>用公共日期</button>}
       {onReset&&<button type="button" onClick={()=>{
-        setDraft({start:bounds.first,end:bounds.last});
+        const resetRange=defaultRecentThreeMonthsWindow(bounds);
+        setDraft(resetRange);
         setError('');
         onReset();
       }}>恢复初始对照</button>}

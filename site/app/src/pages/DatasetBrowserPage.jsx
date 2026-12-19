@@ -12,8 +12,8 @@ const EMPTY_RANGE = {start: '', end: ''};
 
 /** Identity of a directory query, so a response can only be used by the exact
  *  filter+page that asked for it. */
-function directoryKey({q, market, coverage, page}) {
-  return JSON.stringify([q, market, coverage, page]);
+function directoryKey({q, market, coverage, sortBy, sortDir, page}) {
+  return JSON.stringify([q, market, coverage, sortBy, sortDir, page]);
 }
 
 export default function DatasetBrowserPage({adapter, onDataChanged, externalRevision = 0}) {
@@ -25,6 +25,8 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [market, setMarket] = useState('');
   const [coverage, setCoverage] = useState('');
+  const [sortBy, setSortBy] = useState('code');
+  const [sortDir, setSortDir] = useState('asc');
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
   // Two independent lists: pending = draft selection, applied = workbook scope.
@@ -47,6 +49,7 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [packageOpen, setPackageOpen] = useState(false);
+  const [exportPreset, setExportPreset] = useState(null);
   const [packageCommitting, setPackageCommitting] = useState(false);
   const [listLoading, setListLoading] = useState(false);
   const [notice, setNotice] = useState('');
@@ -62,7 +65,7 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
   // The sheet the workbook is currently showing. A "全区间" response resolved for the old
   // sheet must not be applied after the user switched tables (same bond, same revision).
   const activeSheetRef = useRef('');
-  const requestKey = directoryKey({q: debouncedSearch, market, coverage, page});
+  const requestKey = directoryKey({q: debouncedSearch, market, coverage, sortBy, sortDir, page});
   const filterQuery = useMemo(() => ({q: debouncedSearch, market, coverage}), [debouncedSearch, market, coverage]);
   const directoryValue = directory.key === requestKey ? directory.value : null;
   const directoryReady = directory.key === requestKey;
@@ -104,7 +107,7 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
     const seq = ++bondRequest.current;
     let live = true;
     setListLoading(true);
-    adapter.listDatasetBonds({q: debouncedSearch, market, coverage, page, page_size: DIRECTORY_PAGE_SIZE})
+    adapter.listDatasetBonds({q: debouncedSearch, market, coverage, page, page_size: DIRECTORY_PAGE_SIZE, sort_by: sortBy, sort_dir: sortDir})
       .then(value => {
         if (!live || seq !== bondRequest.current) return;
         setDirectory({key: requestKey, value});
@@ -236,14 +239,19 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
   }
   function noteActiveSheet(sheet) { activeSheetRef.current = sheet; }
 
-  async function exportCsv({bondCode, table, start, end}) {
-    try {
-      const response = await adapter.exportDatasetCsv({bondCode, table, start, end});
-      const url = URL.createObjectURL(response.blob), link = document.createElement('a');
-      link.href = url; link.download = `${bondCode}-${table}.csv`; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setNotice(`已导出 ${bondCode} · ${table} 的全部匹配行（不受当前页限制）。`);
-    } catch (reason) { setError(reason.message || 'CSV 导出失败'); }
+  function openUnifiedExport({bondCode, table, isPublic = false}) {
+    if (!isPublic && bondCode && !pendingCodes.includes(bondCode)) {
+      setPendingCodes(prev => prev.includes(bondCode) ? prev : [...prev, bondCode]);
+    }
+    setExportPreset({
+      key: Date.now(),
+      format: 'xlsx',
+      scope: isPublic ? undefined : 'selected',
+      tables: table ? [table] : undefined,
+      activeSheet: table || '',
+    });
+    setPackageOpen(true);
+    window.scrollTo({top: 0, behavior: 'smooth'});
   }
 
   async function remove() {
@@ -280,11 +288,11 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
       <div><h1 className="serif">数据集浏览器</h1><p>目录定位债券，应用后逐只查阅六张原始工作表；公共参考表独立进入。</p></div>
       <button type="button" className="btn" aria-expanded={packageOpen} aria-controls="package-drawer" disabled={packageCommitting}
         title={packageCommitting ? '正在写入数据包，请等待完成' : undefined}
-        onClick={() => { if (packageCommitting) return; setPackageOpen(value => !value); }}>导入 / 导出数据包</button>
+        onClick={() => { if (packageCommitting) return; setPackageOpen(value => !value); }}>导入 / 导出数据</button>
     </div>
     <PackageTransferDrawer open={packageOpen} onClose={() => setPackageOpen(false)} onBusyChange={setPackageCommitting}
       adapter={adapter} selectedCodes={pendingCodes} currentPageCodes={currentPageCodes} filterQuery={filterQuery}
-      directoryReady={directoryReady} dataRevision={revision} onCommitted={() => { setRefresh(value => value + 1); setRevision(value => value + 1); notifyDataChanged(); }}/>
+      directoryReady={directoryReady} dataRevision={revision} exportPreset={exportPreset} onCommitted={() => { setRefresh(value => value + 1); setRevision(value => value + 1); notifyDataChanged(); }}/>
     <div className="seg" role="group" aria-label="数据表视图">
       {VIEWS.map(([key, label]) => <button type="button" key={key} aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}
     </div>
@@ -293,10 +301,19 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
     {view === 'bonds' ? <>
       <DirectoryPanel
         items={items} total={directoryValue?.total} page={page} loading={listLoading} ready={directoryReady}
-        search={search} market={market} coverage={coverage}
+        search={search} market={market} coverage={coverage} sortBy={sortBy} sortDir={sortDir}
         pendingCodes={pendingCodes} appliedCodes={appliedCodes} activeCode={activeCode}
         selectionChanged={selectionChanged} offPageCount={offPageCount}
         onSearch={value => setSearch(value)} onMarket={value => { setMarket(value); setPage(1); }} onCoverage={value => { setCoverage(value); setPage(1); }}
+        onSort={column => {
+          if (sortBy === column) {
+            setSortDir(current => (current === 'asc' ? 'desc' : 'asc'));
+          } else {
+            setSortBy(column);
+            setSortDir(column === 'days' ? 'desc' : 'asc');
+          }
+          setPage(1);
+        }}
         onToggle={togglePending} onTogglePage={togglePage} onClearPage={clearPageChecked} onClearAll={clearAllChecked}
         onApply={applySelection} onPage={setPage}/>
       <WorkbookPanel
@@ -304,7 +321,7 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
         onSelect={code => { boundsRequest.current += 1; setActiveCode(code); }}
         range={{draft: dateDraft, applied: appliedRange, error: dateError, onDraft: (field, value) => { setDateDraft(previous => ({...previous, [field]: value})); setDateError(''); }, onApply: applyDates, onReset: resetDates, onDiscardDraft: discardDateDraft}}
         onSheetChange={noteActiveSheet}
-        bounds={bounds} onExportCsv={exportCsv}/>
+        bounds={bounds} onOpenExport={({bondCode, table}) => openUnifiedExport({bondCode, table})}/>
       <section className="card delete-panel" aria-label="批量删除">
         <div className="card-head">
           <div><h2>删除本地数据</h2><p className="sub">删除只作用于目录中已勾选的待选名单，与当前查看的单券无关。两种模式都需要二次确认。</p></div>
@@ -316,7 +333,7 @@ export default function DatasetBrowserPage({adapter, onDataChanged, externalRevi
           {rangeMismatch && <span className="pill warn" data-range-blocked>{datesDirty ? '日期草稿与已应用日期不一致' : '选择已变更'}，请先应用后再做区间删除</span>}
         </div>
       </section>
-    </> : <PublicReferencePanel adapter={adapter} bounds={bounds} revision={revision} onExportNotice={setNotice}/>}
+    </> : <PublicReferencePanel adapter={adapter} bounds={bounds} revision={revision} onOpenExport={({table}) => openUnifiedExport({table, isPublic: true})}/>}
     <DeleteConfirmModal open={confirm} codes={pendingCodes} mode={deleteMode} start={appliedRange.start} end={appliedRange.end} busy={busy}
       error={confirm ? error : ''} onCancel={() => { setConfirm(false); setError(''); }} onConfirm={remove}/>
   </article>;

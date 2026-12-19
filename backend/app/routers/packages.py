@@ -23,6 +23,9 @@ class ExportRequest(BaseModel):
     format: Literal["sqlite", "xlsx"]
     bond_codes: list[str] | None = Field(default=None, max_length=50000)
     include_public: bool = True
+    tables: list[str] | None = Field(default=None, max_length=20)
+    chinese_headers: bool = False
+    include_dictionary: bool = False
 
 
 class CommitRequest(BaseModel):
@@ -38,7 +41,16 @@ def export(payload: ExportRequest, request: Request):
     suffix = payload.format
     output = _cache(request.app.state.db_path) / f"export-{secrets.token_hex(16)}.{suffix}"
     try:
-        export_package(request.app.state.db_path, payload.format, payload.bond_codes, payload.include_public, output)
+        export_package(
+            request.app.state.db_path,
+            payload.format,
+            payload.bond_codes,
+            payload.include_public,
+            output,
+            tables=payload.tables,
+            chinese_headers=payload.chinese_headers,
+            include_dictionary=payload.include_dictionary,
+        )
     except PackageError as exc:
         raise HTTPException(400, str(exc)) from exc
     return FileResponse(output, filename=f"bond-observatory-package.{suffix}", background=BackgroundTask(_unlink, output))

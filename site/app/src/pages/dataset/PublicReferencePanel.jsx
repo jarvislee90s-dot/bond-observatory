@@ -26,7 +26,7 @@ function FilterFor({table, value, onChange}) {
   return null;
 }
 
-export default function PublicReferencePanel({adapter, bounds, revision = 0, onExportNotice}) {
+export default function PublicReferencePanel({adapter, bounds, revision = 0, onOpenExport}) {
   const [table, setTable] = useState('market_calendar');
   // Each table owns its own applied range and draft: switching tables must not carry a
   // half-typed range onto another table, and "全区间" is per-table.
@@ -189,7 +189,7 @@ export default function PublicReferencePanel({adapter, bounds, revision = 0, onE
         <span className="sub">已应用 <span className="mono" data-public-applied-range>{dates.start || '—'} 至 {dates.end || '—'}</span></span>
       </> : <span className="sub" data-date-static>曲线登记为静态目录，不按日期过滤。</span>}
       <FilterFor table={table} value={view.facet} onChange={setFacet}/>
-      <button type="button" className="btn" disabled={loading} onClick={() => onExportNotice?.('公共参考表支持直接查看；如需整表导出，请在数据包导出中勾选「包含 3 张公共表」。')}>导出说明</button>
+      <button type="button" className="btn" disabled={loading} onClick={() => onOpenExport?.({table})}>导出数据…</button>
     </div>
     {error && <div className="status-banner warn" role="alert"><span>{error}</span><button type="button" className="btn small" onClick={() => setRetryToken(value => value + 1)}>重试</button></div>}
     <div role="tabpanel" id="public-table-panel" aria-labelledby={`public-tab-${table}`}>

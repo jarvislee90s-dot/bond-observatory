@@ -23,6 +23,8 @@ SORTS = {
     "maturity": "b.maturity_date",
     "code": "b.bond_code",
     "name": "b.short_name",
+    "issuer": "b.issuer",
+    "market": "b.market",
 }
 
 

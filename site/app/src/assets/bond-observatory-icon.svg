@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Bond Observatory">
+  <defs>
+    <linearGradient id="bo-vivid-navy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#19325C"/>
+      <stop offset="100%" stop-color="#0B1933"/>
+    </linearGradient>
+    <linearGradient id="bo-vivid-skybar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5CB8FF"/>
+      <stop offset="100%" stop-color="#2979FF"/>
+    </linearGradient>
+    <linearGradient id="bo-vivid-flame" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF4512"/>
+      <stop offset="100%" stop-color="#FF6D24"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Borderless vibrant deep sapphire squircle -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bo-vivid-navy)"/>
+
+  <!-- Pure crisp white BO + blazing orange-red focal node -->
+  <g>
+    <rect x="64" y="102" width="24" height="78" fill="#FFFFFF"/>
+    <path d="M64 68 H126 C151 68 167 80 167 99 C167 111 160 120 148 124 C163 128 172 139 172 153 C172 171 155 180 128 180 H98 V158 H126 C140 158 148 153 148 145 C148 136 140 131 125 131 H98 V111 H124 C136 111 143 106 143 99 C143 92 136 88 124 88 H64 Z" fill="#FFFFFF"/>
+    <path d="M 278 114 A 45 45 0 1 1 243 80" fill="none" stroke="#FFFFFF" stroke-width="23" stroke-linecap="butt"/>
+    <circle cx="266" cy="91" r="15.5" fill="#FF551A"/>
+  </g>
+
+  <!-- Vibrant luminous azure-blue bars -->
+  <g fill="url(#bo-vivid-skybar)">
+    <rect x="64" y="366" width="76" height="82" rx="6"/>
+    <rect x="168" y="314" width="76" height="134" rx="6"/>
+    <rect x="272" y="270" width="76" height="178" rx="6"/>
+    <rect x="376" y="198" width="76" height="250" rx="6"/>
+  </g>
+
+  <!-- Blazing vivid orange-red yield polyline -->
+  <polyline points="98,320 206,222 310,234 416,108" fill="none" stroke="url(#bo-vivid-flame)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

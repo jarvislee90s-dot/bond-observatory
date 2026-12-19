@@ -1,4 +1,4 @@
-import React,{useEffect,useId,useMemo,useState} from 'react';
+import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {comparisonValues,comparisonDifference} from './compareModel.js';
 import {isCalendarDate} from './workspaceState.js';
 
@@ -18,7 +18,7 @@ function Difference({a,b}) {
  return <div className="bo-compare-cell"><span tabIndex="0" aria-label={title} title={title}>{d.missing?`缺 ${d.missing}`:`${number(d.value)} ${d.unit}${d.estimated?' · 估算':''}`}</span>
    <details><summary>取值明细</summary><table><tbody><tr><th>A</th><td>{describe(a)}</td></tr><tr><th>B</th><td>{describe(b)}</td></tr></tbody></table></details></div>;
 }
-export default function ComparePanel({adapter,members,active,interpolate,maxGap,defaultDate}){
+export default function ComparePanel({adapter,members,active,interpolate,maxGap,defaultDate,stateRef,restoreSignal,onStateChange}){
  const bonds=useMemo(()=>members.filter(x=>x.kind!=='curve'),[members]);
  const [open,setOpen]=useState(true),[date,setDate]=useState(defaultDate||'');
  const controlsId=useId(),resultId=useId();
@@ -27,6 +27,48 @@ export default function ComparePanel({adapter,members,active,interpolate,maxGap,
  const [a,setA]=useState(''),[selected,setSelected]=useState([]),[result,setResult]=useState(null);
  const [metric,setMetric]=useState('price'),[left,setLeft]=useState(''),[right,setRight]=useState('');
  const [advancedOpen,setAdvancedOpen]=useState(false);
+ const lastRestoreKeyRef=useRef(null);
+ const justRestoredRef=useRef(false);
+ const compareSnapshot={open,date,a,selected:[...selected],metric,left,right,advancedOpen};
+ const compareSnapshotJson=JSON.stringify(compareSnapshot);
+ const lastSnapshotJsonRef=useRef(compareSnapshotJson);
+ if(stateRef){
+  stateRef.current=compareSnapshot;
+ }
+ useEffect(()=>{
+  if(!restoreSignal||restoreSignal.key==null||restoreSignal.key===lastRestoreKeyRef.current)return;
+  lastRestoreKeyRef.current=restoreSignal.key;
+  justRestoredRef.current=true;
+  const value=restoreSignal.value;
+  if(value&&typeof value==='object'){
+   setOpen(typeof value.open==='boolean'?value.open:true);
+   const nextDate=typeof value.date==='string'?value.date:(defaultDate||'');
+   setDate(nextDate);
+   setDraft(nextDate);
+   setA(typeof value.a==='string'?value.a:'');
+   setSelected(Array.isArray(value.selected)?[...value.selected]:[]);
+   setMetric(value.metric==='yield'?'yield':'price');
+   setLeft(typeof value.left==='string'?value.left:'');
+   setRight(typeof value.right==='string'?value.right:'');
+   setAdvancedOpen(Boolean(value.advancedOpen));
+  }else{
+   setOpen(true);
+   setDate(defaultDate||'');
+   setDraft(defaultDate||'');
+   setA('');
+   setSelected([]);
+   setMetric('price');
+   setLeft('');
+   setRight('');
+   setAdvancedOpen(false);
+  }
+ },[restoreSignal,defaultDate]);
+ useEffect(()=>{
+  if(lastSnapshotJsonRef.current===compareSnapshotJson)return;
+  lastSnapshotJsonRef.current=compareSnapshotJson;
+  if(justRestoredRef.current){justRestoredRef.current=false;return;}
+  onStateChange?.();
+ },[compareSnapshotJson,onStateChange]);
  useEffect(()=>{setA(v=>bonds.some(b=>b.id===v)?v:'');setSelected(v=>v.filter(id=>bonds.some(b=>b.id===id)&&id!==a))},[bonds,a]);
  const ids=useMemo(()=>[...new Set([a,...selected,...(advancedOpen?[left.split('|')[0],right.split('|')[0]]:[])]
   .filter(id=>bonds.some(b=>b.id===id)))],[a,selected,advancedOpen,left,right,bonds]);

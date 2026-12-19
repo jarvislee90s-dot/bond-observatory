@@ -59,6 +59,40 @@ def contiguous_ranges(days: list[str]) -> list[tuple[str, str]]:
     return spans
 
 
+def contiguous_trading_ranges(days: list[str], open_days: list[str] | None) -> list[tuple[str, str]]:
+    """Collapse missing dates across weekends/holidays while splitting on covered trading days."""
+    if not days:
+        return []
+    if not open_days:
+        return contiguous_ranges(days)
+    ordered_open = sorted(set(open_days))
+    pos = {day: idx for idx, day in enumerate(ordered_open)}
+    ordered = sorted(set(days))
+    spans: list[tuple[str, str]] = []
+    span_start = span_end = ordered[0]
+    for day in ordered[1:]:
+        prev_idx = pos.get(span_end)
+        curr_idx = pos.get(day)
+        if prev_idx is not None and curr_idx is not None and curr_idx == prev_idx + 1:
+            span_end = day
+            continue
+        if (date.fromisoformat(day) - date.fromisoformat(span_end)).days == 1:
+            span_end = day
+            continue
+        spans.append((span_start, span_end))
+        span_start = span_end = day
+    spans.append((span_start, span_end))
+    return spans
+
+
+def _load_open_days(db, market: str, start: str, end: str) -> list[str]:
+    rows = db.execute(
+        "SELECT trade_date FROM market_calendar WHERE market=? AND is_open=1 AND trade_date BETWEEN ? AND ? ORDER BY trade_date",
+        (market, start, end),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 class PlanPermissionDenied(RuntimeError):
     """The DM account lacks permission for a requested business endpoint."""
 
@@ -458,6 +492,11 @@ class ImportRunner:
                          "sources": {"dm": {"days": 0}, "wind": {"days": 0}}},
                     )
                     continue
+                dm_missing_for_open = sorted(set(gap.dm_missing_dates) | set(gap.dm_review_dates))
+                open_days = (
+                    _load_open_days(db, gap.market, dm_missing_for_open[0], dm_missing_for_open[-1])
+                    if dm_missing_for_open else []
+                )
 
             raw_staging = checkpoint.get("staging")
             staging = (
@@ -486,12 +525,13 @@ class ImportRunner:
             confirmed_empty: dict[str, str] = {}
             extraction_failed: dict[str, str] = {}
             dm_complete_through: str | None = None
-            dm_windows_ranges = contiguous_ranges(dm_days) if dm_days else []
+            dm_windows_ranges = contiguous_trading_ranges(dm_days, open_days) if dm_days else []
 
             try:
                 if dm_days:
                     part_all = NormalizedBatch()
-                    for start, end in dm_windows_ranges:
+                    total_dm_windows = len(dm_windows_ranges)
+                    for win_idx, (start, end) in enumerate(dm_windows_ranges, 1):
                         win_key = f"{start}..{end}"
                         staged_win = (staging.get("dm_windows") or {}).get(win_key)
                         if isinstance(staged_win, dict) and isinstance(staged_win.get("batch"), dict):
@@ -509,6 +549,8 @@ class ImportRunner:
                         self._set_progress(
                             plan_id, current_bond=code, source="DM", stage="DM_WINDOW",
                             date_start=start, date_end=end,
+                            current_batch=win_idx, total_batches=total_dm_windows,
+                            completed_units=win_idx - 1, total_units=total_dm_windows,
                         )
                         expected: dict = {}
                         expected_identity = checkpoint.get("expected_identity") or {}
@@ -523,7 +565,9 @@ class ImportRunner:
                                     if src.get(key) is not None and target_key not in expected:
                                         expected[target_key] = src[key]
                         issue_size = float(bond_meta["issue_size_wan"]) if bond_meta.get("issue_size_wan") else None
+                        expected_window_dates = [d for d in dm_days if start <= d <= end]
                         part = provider.fetch({"bondCode": code, "start": start, "end": end,
+                                               "expected_dates": expected_window_dates,
                                                "issue_size_wan": issue_size, **expected})
                         _merge(part_all, part, ("bonds", "dm_valuations", "dm_trades", "dm_exchange_daily", "historical_outstanding"))
                         evidence = getattr(part, "valuation_evidence", None) or {}
@@ -633,6 +677,7 @@ class ImportRunner:
             completed_keys.update(_verified_wind_keys(ctx))
         wind_schedule = plan_wind_batches(
             [ctx["gap"] for ctx in wind_contexts],
+            max_formulas=getattr(wind, "preferred_batch_max_formulas", lambda: 60)(),
             plan_id=plan_id,
             completed_keys=completed_keys,
         )
@@ -823,6 +868,8 @@ class ImportRunner:
                                   plan["channel_mode"], bool(plan["backfill_wind_gaps"]))
             _check_confirmed_scope(checkpoint, gap)
             issue_size = self._trusted_issue_size(bond_meta, identity)
+            dm_all_days = sorted(set(gap.dm_missing_dates) | set(gap.dm_review_dates))
+            open_days = _load_open_days(db, gap.market, dm_all_days[0], dm_all_days[-1]) if dm_all_days else []
         if not gap.needs_work():
             with open_connection(self.db_path, verify=False) as db:
                 if not import_engine.skip_bond(db, plan_id, code,
@@ -928,7 +975,9 @@ class ImportRunner:
                                     expected["expected_com_uni_code"] = extra["com_uni_code"]
                                 if extra.get("bond_uni_code") is not None and "expected_bond_uni_code" not in expected:
                                     expected["expected_bond_uni_code"] = extra["bond_uni_code"]
+                    expected_window_dates = [d for d in dm_days if start <= d <= end]
                     part = provider.fetch({"bondCode": code, "start": start, "end": end,
+                                           "expected_dates": expected_window_dates,
                                            "issue_size_wan": issue_size, **expected})
                     _merge(part_all, part, ("bonds", "dm_valuations", "dm_trades", "dm_exchange_daily",
                                             "historical_outstanding"))

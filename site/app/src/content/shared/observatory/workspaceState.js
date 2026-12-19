@@ -37,6 +37,6 @@ export function boundsFor(adapter) {
   return range&&range.first&&range.last?{first:range.first,last:range.last}:LEGACY_BOUNDS;
 }
 
-export function createSharedState({ids=[],bounds=LEGACY_BOUNDS,start=bounds.first,end=bounds.last}={}) {
-  return {ids:[...ids],hidden:new Set(),start,end};
+export function createSharedState({ids=[],hidden=[],bounds=LEGACY_BOUNDS,start=bounds.first,end=bounds.last}={}) {
+  return {ids:[...ids],hidden:new Set(hidden),start,end};
 }

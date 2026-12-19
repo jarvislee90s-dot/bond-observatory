@@ -6,11 +6,21 @@ const query=params=>{
   const text=search.toString();return text?'?'+text:'';
 };
 
+function tauriBridge(){
+  return globalThis.__TAURI__?.core||globalThis.__TAURI_INTERNALS__||null;
+}
+
 async function tauriConfig(){
-  const bridge=globalThis.__TAURI__?.core||globalThis.__TAURI_INTERNALS__;
+  const bridge=tauriBridge();
   if(bridge?.invoke)return bridge.invoke('get_backend_config');
   const env=typeof import.meta.env==='object'?import.meta.env:{};
   return {baseUrl:env.VITE_BOND_OBS_BASE_URL||'',token:env.VITE_BOND_OBS_TOKEN||''};
+}
+
+function invokeDesktop(command,args){
+  const bridge=tauriBridge();
+  if(!bridge?.invoke)throw new Error('仅桌面端支持本地存储目录管理');
+  return bridge.invoke(command,args);
 }
 
 export function normalizeBackendConfig(resolved){return {baseUrl:String(resolved.baseUrl||resolved.base_url||'').replace(/\/$/,''),token:resolved.token||''}}
@@ -22,7 +32,9 @@ export function createLocalApiAdapter(overrides={}){
   const config=async()=>{
     if(!configuration)configuration=(async()=>{
       const resolved=overrides.baseUrl!==undefined?overrides:await tauriConfig();
-      return normalizeBackendConfig(resolved);
+      const normalized=normalizeBackendConfig(resolved);
+      globalThis.__BOND_OBS_BACKEND__=normalized;
+      return normalized;
     })();
     return configuration;
   };
@@ -93,6 +105,35 @@ export function createLocalApiAdapter(overrides={}){
     previewPackage:file=>{const body=new FormData();body.append('file',file);return request('/api/packages/preview',{method:'POST',body});},
     commitPackage:previewToken=>request('/api/packages/commit',{method:'POST',body:{preview_token:previewToken}}),
     exportPackage:payload=>download('/api/packages/export',{method:'POST',body:payload}),
+    hasDesktopStorage:()=>Boolean(tauriBridge()?.invoke),
+    getStorageInfo:()=>tauriBridge()?.invoke?tauriBridge().invoke('get_storage_info'):Promise.resolve(null),
+    pickStorageDirectory:()=>invokeDesktop('pick_storage_directory'),
+    inspectStorageTarget:targetDir=>invokeDesktop('inspect_storage_target',{targetDir}),
+    executeStorageChange:async(targetDir,expectedMode)=>{
+      try{
+        return await invokeDesktop('execute_storage_change',{targetDir,expectedMode});
+      }catch(error){
+        // On migration failure Rust restarts the sidecar on a new ephemeral port and token;
+        // drop the cached endpoint so subsequent requests re-fetch get_backend_config.
+        configuration=undefined;
+        throw error;
+      }
+    },
+    openStorageDir:which=>invokeDesktop('open_storage_dir',{which}),
+    saveExportFile:async(defaultName,blob)=>{
+      if(!tauriBridge()?.invoke)return {mode:'web',path:null,cancelled:false};
+      const buffer=await blob.arrayBuffer();
+      const saved=await invokeDesktop('save_export_file',{defaultName,data:Array.from(new Uint8Array(buffer))});
+      return saved?{mode:'desktop',path:saved,cancelled:false}:{mode:'desktop',path:null,cancelled:true};
+    },
+    revealFileInFolder:path=>invokeDesktop('reveal_file_in_folder',{path}),
+    clearBrowserCache:()=>request('/api/settings/storage/clear-browser-cache',{method:'POST'}),
+    // Phase 4: saved workspace snapshots
+    listWorkspaces:()=>request('/api/workspaces'),
+    createWorkspace:payload=>request('/api/workspaces',{method:'POST',body:payload}),
+    updateWorkspace:(id,payload)=>request(`/api/workspaces/${encodeURIComponent(id)}`,{method:'PUT',body:payload}),
+    deleteWorkspace:id=>request(`/api/workspaces/${encodeURIComponent(id)}`,{method:'DELETE'}),
+    importWorkspace:file=>{const body=new FormData();body.append('file',file);return request('/api/workspaces/import',{method:'POST',body});},
     shutdown:()=>request('/api/shutdown',{method:'POST'}),
   });
 }

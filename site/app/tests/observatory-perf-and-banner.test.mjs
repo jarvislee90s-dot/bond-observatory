@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,statSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {buildReadoutIndex} from '../src/content/shared/observatory/readoutIndex.js';
 
-const root=new URL('..',import.meta.url).pathname;
+const root=fileURLToPath(new URL('..',import.meta.url));
 function files(directory){return readdirSync(directory).flatMap(name=>{const path=join(directory,name),stat=statSync(path);return stat.isDirectory()?files(path):[path]})}
 
 test('content has zero hardcoded hex colors and no duplicate dashboard stylesheet',()=>{

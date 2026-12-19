@@ -1,7 +1,7 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {DIRECTORY_PAGE_SIZE} from '../content/shared/workbook/workbookModel.js';
 import {isTerminal,useActivePlan,useImportPlan} from '../shell/useImportPlan.js';
-import {chinaTodayIso,computeLifeCycleRange,defaultChinaOneYearRange,shiftChinaYears} from './import/dateRange.js';
+import {chinaTodayIso,computeLifeCycleRange,defaultChinaThreeMonthsRange,shiftChinaMonths,shiftChinaYears} from './import/dateRange.js';
 import './import/import.css';
 
 const STEPS = [['select','圈定债券名单'],['configure','设定周期与通道'],['estimate','执行前汇总预估'],['run','持久化执行']];
@@ -67,7 +67,7 @@ export function parseTokens(text){
  *  callable bonds (maturity always for plain bonds), remaining tenor strictly > 1 year,
  *  no upper bound and no valuation bounds.  Explicit paste/local selections bypass them. */
 const DEFAULT_FILTERS=()=>({
-  markets:['IB','SZ','SH','BJ'],basis:'default',tenorPreset:'all',tenorMin:'',tenorMax:'',yieldMin:'',yieldMax:'',
+  markets:['IB','SZ','SH','BJ'],basis:'default',tenorPreset:'gt1y',tenorMin:'1',tenorMax:'',yieldMin:'',yieldMax:'',
   status:'active',nodeDate:'',volumeMin:'',volumeMax:'',daysMin:'',daysMax:'',page:1,pageSize:50,
   sort:'code',sortDir:'asc',
 });
@@ -113,7 +113,7 @@ function SearchPanel({adapter,onConfirm,confirmed}){
     const id=++issuerSeq.current;
     poolSeq.current+=1;
     setIssuerSearching(true);setLoading(true);setError('');
-    setIssuer(null);setIssuerResult(null);setPickedMap({});
+    setIssuers([]);setIssuer(null);setIssuerResult(null);setPickedMap({});
     try{
       const value=await adapter.searchDmIssuers({keyword:trimmed,limit:50},{signal:undefined});
       if(id!==issuerSeq.current)return;
@@ -146,17 +146,15 @@ function SearchPanel({adapter,onConfirm,confirmed}){
 
   const confirmIssuer=candidate=>{
     issuerSeq.current+=1;poolSeq.current+=1;
-    setIssuer(candidate);setIssuers([]);setIssuerResult(null);setError('');setPickedMap({});
+    setIssuer(candidate);setIssuerResult(null);setError('');setPickedMap({});
     setIssuerSearching(false);setLoading(false);
     setFilters(DEFAULT_FILTERS());
   };
-  // Typing immediately invalidates any in-flight issuer search, stale issuer candidates,
-  // and confirmed issuer pool; the already-added selection list is never touched.
+  // Typing only updates the keyword; the previous issuer list and confirmed basket stay visible
+  // until the user explicitly clicks "查询发行人" or switches issuer.
   const onKeywordChange=value=>{
-    issuerSeq.current+=1;poolSeq.current+=1;
     setKeyword(value);
-    setIssuers([]);setLoading(false);setIssuerSearching(false);
-    setIssuer(null);setIssuerResult(null);setPickedMap({});setError('');
+    setError('');
   };
   const onPasteChange=value=>{
     seq.current+=1;
@@ -294,31 +292,50 @@ function SearchPanel({adapter,onConfirm,confirmed}){
   const pickedCodes=Object.keys(pickedMap);
   const visibleCodeSet=new Set(items.map(item=>item.bond_code));
   const hiddenPickedCount=pickedCodes.filter(code=>!visibleCodeSet.has(code)).length;
+  const selectableVisible=items.filter(bond=>!known.has(bond.bond_code));
+  const allVisiblePicked=selectableVisible.length>0&&selectableVisible.every(bond=>Boolean(pickedMap[bond.bond_code]));
   const togglePicked=(bond,on)=>setPickedMap(previous=>{
     if(on)return {...previous,[bond.bond_code]:bond};
     const next={...previous};
     delete next[bond.bond_code];
     return next;
   });
+  const selectAllVisible=()=>{
+    if(!selectableVisible.length)return;
+    setPickedMap(previous=>{
+      const next={...previous};
+      for(const bond of selectableVisible)next[bond.bond_code]=bond;
+      return next;
+    });
+  };
+  const clearAllPicked=()=>setPickedMap({});
+  const matchedBonds=pasteResult?.matched||[];
+  const allPasteMatched=matchedBonds.length>0&&matchedBonds.every(bond=>Boolean(pasteMatched[bond.bond_code]));
+  const anyPasteMatched=matchedBonds.some(bond=>Boolean(pasteMatched[bond.bond_code]));
+  const selectAllPaste=()=>setPasteMatched(Object.fromEntries(matchedBonds.map(bond=>[bond.bond_code,true])));
+  const clearAllPaste=()=>setPasteMatched({});
 
   return <section className="card" aria-label="DM 搜券">
     <div className="card-head"><div><h2>从 DM 查找债券</h2><p className="sub">关键词仅联想发行人；确认全称与主体编号后读取 DM「流通中债券 → 债券明细」正式来源并逐页取齐（关键词证券结果不替代主体明细）。搜索只读，不写入任何数据。</p></div>
       <div className="tabs"><button type="button" aria-pressed={mode==='issuer'} onClick={()=>{seq.current+=1;issuerSeq.current+=1;poolSeq.current+=1;setMode('issuer');setPasteResult(null);setPasteChoices({});setPasteExcluded({});setPasteMatched({});setLoading(false);setError('')}}>发行人搜索</button>
-        <button type="button" aria-pressed={mode==='paste'} onClick={()=>{seq.current+=1;issuerSeq.current+=1;poolSeq.current+=1;setMode('paste');setIssuerResult(null);setIssuers([]);setPickedMap({});setLoading(false);setIssuerSearching(false);setError('')}}>批量粘贴</button></div></div>
+        <button type="button" aria-pressed={mode==='paste'} onClick={()=>{seq.current+=1;issuerSeq.current+=1;poolSeq.current+=1;setMode('paste');setPickedMap({});setLoading(false);setIssuerSearching(false);setError('')}}>批量粘贴</button></div></div>
     {mode==='issuer'?<>
       <div className="toolbar">
         <label>关键词<input aria-label="DM 搜索关键词" type="search" value={keyword} placeholder="输入发行人简称 / 全称片段" onChange={event=>onKeywordChange(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.nativeEvent?.isComposing){event.preventDefault();runIssuerSearch()}}}/></label>
         <button type="button" className="btn primary" disabled={!keyword.trim()||issuerSearching} onClick={runIssuerSearch}>{issuerSearching?'查询中…':'查询发行人'}</button>
         {loading&&<span className="sub" role="status">DM 查询中…</span>}
       </div>
-      {!issuer&&!!issuers.length&&<div data-issuer-candidates>
-        <p className="sub">请选择并确认发行主体（关键词仅作联想，不代表全量债券）：</p>
+      {!!issuers.length&&<div data-issuer-candidates>
+        <p className="sub">请选择并确认发行主体（切换主体不会清空下方已加入的采集名单）：</p>
         <div className="table-scroll" style={{maxHeight:200}}><table aria-label="发行人候选">
           <thead><tr><th>主体全称</th><th>简称</th><th>主体编号</th><th>操作</th></tr></thead>
-          <tbody>{issuers.map(candidate=><tr key={`${candidate.com_uni_code}-${candidate.full_name}`}>
-            <td>{candidate.full_name}</td><td>{candidate.short_name||'—'}</td><td className="mono">{candidate.com_uni_code??'—'}</td>
-            <td><button type="button" className="btn small primary" disabled={!candidate.full_name||!candidate.com_uni_code} onClick={()=>confirmIssuer(candidate)}>确认此主体</button></td>
-          </tr>)}</tbody></table></div>
+          <tbody>{issuers.map(candidate=>{
+            const isCurrent=Boolean(issuer&&issuer.com_uni_code===candidate.com_uni_code&&issuer.full_name===candidate.full_name);
+            return <tr key={`${candidate.com_uni_code}-${candidate.full_name}`} className={isCurrent?'is-selected':undefined}>
+              <td>{candidate.full_name}</td><td>{candidate.short_name||'—'}</td><td className="mono">{candidate.com_uni_code??'—'}</td>
+              <td><button type="button" className={`btn small${isCurrent?'':' primary'}`} disabled={!candidate.full_name||!candidate.com_uni_code||isCurrent} onClick={()=>confirmIssuer(candidate)}>{isCurrent?'当前主体':'确认此主体'}</button></td>
+            </tr>;
+          })}</tbody></table></div>
       </div>}
       {issuer&&<div className="status-banner" role="status" data-issuer-confirmed>
         <div><strong>已确认主体 · {issuer.full_name}</strong><span className="sub"> · 主体编号 <code>{issuer.com_uni_code}</code></span></div>
@@ -366,7 +383,7 @@ function SearchPanel({adapter,onConfirm,confirmed}){
         {issuerResult.obs_window&&<p className="sub" data-obs-window>本地成交量/成交天数统计期：{issuerResult.obs_window.start||'未知'} ~ {issuerResult.obs_window.end||'未知'}（{issuerResult.obs_window.days||0}/{issuerResult.obs_window.requested||20} 个开市日）· 节点日期 {issuerResult.node_date||'未知'} · 源端当前估值无估值日期字段，单独标为未知；本地观测另列。</p>}
         <div className="table-scroll" style={{maxHeight:320}}>
           <table data-dm-candidates aria-label="DM 主体债券候选">
-            <thead><tr><th>选择</th><th>代码</th><th>简称</th><th>市场</th><th className="num">发行规模(亿元)</th><th>发行期限/原始剩余期限</th><th className="num">中债行权(YTE)</th><th className="num">中债到期(YTM)</th><th>源估值口径/日期</th><th>本地覆盖与观测</th><th>成交量/天数(统计期)</th><th>状态</th></tr></thead>
+            <thead><tr><th><label className="label-check"><input aria-label="全选当前页债券" type="checkbox" disabled={!selectableVisible.length} checked={allVisiblePicked} onChange={event=>event.target.checked?selectAllVisible():clearAllPicked()}/>选择</label></th><th>代码</th><th>简称</th><th>市场</th><th className="num">发行规模(亿元)</th><th>期限 / 剩余</th><th className="num">中债行权(YTE)</th><th className="num">中债到期(YTM)</th><th>源估值口径/日期</th><th>本地覆盖与观测</th><th>成交量/天数(统计期)</th><th>状态</th></tr></thead>
             <tbody>{items.map(bond=>{
               const local=confirmed.find(item=>item.bond_code===bond.bond_code)||known.has(bond.bond_code);
               const coverage=bond.coverage?.first?`${bond.coverage.first}~${bond.coverage.last}`:'未收录';
@@ -376,15 +393,16 @@ function SearchPanel({adapter,onConfirm,confirmed}){
               const vLabel=state=>state==='valid'?'有效':state==='source_null'?'源端暂无估值':state==='not_queried'?'未查询':'提取失败';
               const volLabel=bond.volume_observed?`${Number(bond.volume_wan).toLocaleString('zh-CN')} 万元`:(bond.volume_wan===null?'未观测':'—');
               const daysLabel=bond.days_observed?`${bond.trade_days} 日`:(bond.trade_days===null?'未观测':'—');
-              const valNote=(yteState==='source_null'||ytmState==='source_null')?<div className="sub" data-source-valuation-empty>源端暂无估值</div>:null;
+              const yteDisplay=bond.source_yte_pct!=null?fmtPct(bond.source_yte_pct):(!bond.callable_flag?'—':vLabel(yteState));
+              const yteTitle=bond.source_yte_pct!=null?vLabel(yteState):(!bond.callable_flag?'普通债无行权收益率':vLabel(yteState));
               return <tr key={bond.bond_code} className={known.has(bond.bond_code)?'is-selected':undefined}
                 data-yte-state={yteState} data-ytm-state={ytmState} data-volume-observed={bond.volume_observed?'true':'false'}>
                 <td><input aria-label={`选择主体券 ${bond.bond_code}`} type="checkbox" disabled={known.has(bond.bond_code)} checked={Boolean(pickedMap[bond.bond_code])} onChange={event=>togglePicked(bond,event.target.checked)}/></td>
                 <td className="mono">{bond.bond_code}</td><td>{bond.short_name}</td><td>{bond.market}</td>
                 <td className="num">{fmtYi(bond.issue_size_wan)}</td>
                 <td>{bond.issue_tenor||'—'} · {bond.remaining_tenor_raw||'—'}{bond.callable_flag?' · 含权':''}</td>
-                <td className="num" title={vLabel(yteState)}>{bond.source_yte_pct!=null?fmtPct(bond.source_yte_pct):vLabel(yteState)}</td>
-                <td className="num" title={vLabel(ytmState)}>{bond.source_ytm_pct!=null?fmtPct(bond.source_ytm_pct):vLabel(ytmState)}{valNote}</td>
+                <td className="num" title={yteTitle}>{yteDisplay}</td>
+                <td className="num" title={vLabel(ytmState)}>{bond.source_ytm_pct!=null?fmtPct(bond.source_ytm_pct):vLabel(ytmState)}</td>
                 <td className="mono">{bond.local_valuation_date?`本地 ${bond.local_valuation_date}`:'源端估值日未知'}</td>
                 <td className="mono">{local?'已加入':coverage}{bond.local_observed?'':' · 本地未观测'}</td>
                 <td className="num">{volLabel} / {daysLabel}</td>
@@ -395,11 +413,12 @@ function SearchPanel({adapter,onConfirm,confirmed}){
         {!items.length&&<p className="sub">当前筛选无候选；可清除期限/估值限制或切换主体状态后重试。</p>}
         <div className="btn-row">
           <span className="sub">已勾选 {pickedCodes.length} 只{hiddenPickedCount>0?`（含其他页或当前筛选外 ${hiddenPickedCount} 只）`:''}</span>
-          {pickedCodes.length>0&&<button type="button" className="btn small" onClick={()=>setPickedMap({})}>清空勾选</button>}
+          <button type="button" className="btn small" disabled={!selectableVisible.length||allVisiblePicked} onClick={selectAllVisible}>一键全选</button>
+          <button type="button" className="btn small" disabled={!pickedCodes.length} onClick={clearAllPicked}>一键取消</button>
           <button type="button" className="btn small" disabled={filters.page<=1||loading} onClick={()=>{patchFilter('page',filters.page-1);loadPool(issuer,{...filters,page:filters.page-1})}}>上一页</button>
           <span className="sub">第 {filters.page} / {totalPages} 页</span>
           <button type="button" className="btn small" disabled={filters.page>=totalPages||loading} onClick={()=>{patchFilter('page',filters.page+1);loadPool(issuer,{...filters,page:filters.page+1})}}>下一页</button>
-          <button type="button" className="btn primary" disabled={!pickedCodes.length} onClick={addIssuerPicked}>加入采集名单</button>
+          <button type="button" className="btn primary" disabled={!pickedCodes.length} onClick={addIssuerPicked}>加入清单</button>
         </div>
       </>}
     </>:<>
@@ -432,8 +451,10 @@ function SearchPanel({adapter,onConfirm,confirmed}){
             </tbody></table>
         </div>
         <div className="btn-row">
-          <span className="sub">手工粘贴不受期限筛选影响。</span>
-          <button type="button" className="btn primary" disabled={loading||!pasteSelection.canSubmit} onClick={resolvePaste}>加入采集名单</button>
+          <span className="sub">手工粘贴不受期限筛选影响，加入后保留已有清单。</span>
+          <button type="button" className="btn small" disabled={loading||!matchedBonds.length||allPasteMatched} onClick={selectAllPaste}>一键全选</button>
+          <button type="button" className="btn small" disabled={loading||!anyPasteMatched} onClick={clearAllPaste}>一键取消</button>
+          <button type="button" className="btn primary" disabled={loading||!pasteSelection.canSubmit} onClick={resolvePaste}>加入清单</button>
         </div>
       </>}
     </>}
@@ -502,6 +523,10 @@ function ConfigureStep({form,onChange,windAvailable,estimate,dateError}){
       <label>结束日期<input aria-label="导入结束日期" type="text" inputMode="numeric" maxLength={10} placeholder="YYYY-MM-DD" value={form.end} onChange={event=>onChange('end',event.target.value)}/></label>
     </div>
     <div className="btn-row">
+      <button type="button" className="btn small" onClick={()=>onChange('rangePreset','1m')}>近1个月</button>
+      <button type="button" className="btn small" onClick={()=>onChange('rangePreset','3m')}>近3个月</button>
+      <button type="button" className="btn small" onClick={()=>onChange('rangePreset','6m')}>近6个月</button>
+      <button type="button" className="btn small" onClick={()=>onChange('rangePreset','9m')}>近9个月</button>
       <button type="button" className="btn small" onClick={()=>onChange('rangePreset','1y')}>近一年</button>
       <button type="button" className="btn small" onClick={()=>onChange('rangePreset','3y')}>近三年</button>
       <button type="button" className="btn small" onClick={()=>onChange('rangePreset','life')}>存续全周期</button>
@@ -626,7 +651,7 @@ export default function ImportPage({adapter,onDataChanged,dataRevision=0,shellPl
   // Keep every confirmation token separately: a later search must not erase an earlier
   // search's proof for a new bond still present in the merged list.
   const [tokens,setTokens]=useState([]);
-  const [form,setForm]=useState(()=>{const r=defaultChinaOneYearRange();return {start:r.start,end:r.end,channelMode:'DM_ONLY',backfillWindGaps:false}});
+  const [form,setForm]=useState(()=>{const r=defaultChinaThreeMonthsRange();return {start:r.start,end:r.end,channelMode:'DM_ONLY',backfillWindGaps:false}});
   const [estimate,setEstimate]=useState(null);
   const [estimateStamp,setEstimateStamp]=useState('');
   const [planId,setPlanIdState]=useState(shellPlanId||'');
@@ -748,7 +773,11 @@ export default function ImportPage({adapter,onDataChanged,dataRevision=0,shellPl
   const dateError=validateImportDates(form.start,form.end);
   const applyPreset=preset=>{
     const end=chinaTodayIso();
-    if(preset==='1y'){patchForm('start',shiftChinaYears(end,-1));patchForm('end',end)}
+    if(preset==='1m'){patchForm('start',shiftChinaMonths(end,-1));patchForm('end',end)}
+    else if(preset==='3m'){patchForm('start',shiftChinaMonths(end,-3));patchForm('end',end)}
+    else if(preset==='6m'){patchForm('start',shiftChinaMonths(end,-6));patchForm('end',end)}
+    else if(preset==='9m'){patchForm('start',shiftChinaMonths(end,-9));patchForm('end',end)}
+    else if(preset==='1y'){patchForm('start',shiftChinaYears(end,-1));patchForm('end',end)}
     else if(preset==='3y'){patchForm('start',shiftChinaYears(end,-3));patchForm('end',end)}
     else {const life=computeLifeCycleRange(confirmed);patchForm('start',life.start);patchForm('end',life.end)}
   };

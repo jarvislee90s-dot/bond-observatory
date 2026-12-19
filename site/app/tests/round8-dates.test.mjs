@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   chinaTodayIso,
   computeLifeCycleRange,
   defaultChinaOneYearRange,
+  defaultChinaThreeMonthsRange,
+  defaultRecentThreeMonthsWindow,
+  shiftChinaMonths,
   shiftChinaYears,
 } from '../src/pages/import/dateRange.js';
 
@@ -34,4 +38,47 @@ test('B07: life-cycle range keeps 10-year-old bond without 7-year truncation', (
     { bond_code: '260001.IB', issue_date: '2026-08-14', maturity_date: '2029-08-14' },
   ], now);
   assert.deepEqual(range, { start: '2016-05-03', end: '2026-12-18' });
+});
+
+test('month shifts clamp month-end dates and defaultChinaThreeMonthsRange uses 3 months', () => {
+  assert.equal(shiftChinaMonths('2026-05-31', -3), '2026-02-28');
+  assert.equal(shiftChinaMonths('2026-03-31', -1), '2026-02-28');
+  assert.equal(shiftChinaMonths('2024-05-31', -3), '2024-02-29');
+  assert.equal(shiftChinaMonths('2026-02-15', -6), '2025-08-15');
+  assert.deepEqual(defaultChinaThreeMonthsRange(new Date('2026-12-18T10:00:00+08:00')), {
+    start: '2026-09-18',
+    end: '2026-12-18',
+  });
+});
+
+test('T3: defaultRecentThreeMonthsWindow clamps to bounds.first and handles empty bounds', () => {
+  assert.deepEqual(defaultRecentThreeMonthsWindow({ first: '2024-01-01', last: '2026-12-18' }), {
+    start: '2026-09-18',
+    end: '2026-12-18',
+  });
+  assert.deepEqual(defaultRecentThreeMonthsWindow({ first: '2026-11-01', last: '2026-12-18' }), {
+    start: '2026-11-01',
+    end: '2026-12-18',
+  });
+  assert.deepEqual(defaultRecentThreeMonthsWindow(null), { start: '', end: '' });
+});
+
+test('DashboardContent remount and ObservationRange reset keep 3-month default window', () => {
+  const dashboardSource = readFileSync(
+    new URL('../src/content/dashboard/DashboardContent.jsx', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(dashboardSource, /!metaRef\.current\?\.curveFamilies/);
+  assert.doesNotMatch(dashboardSource, /dataRevision\s*===\s*0/);
+  assert.match(dashboardSource, /setShared\(previous\s*=>\s*\(previous\.start\s*&&\s*previous\.end\)/);
+
+  const rangeSource = readFileSync(
+    new URL('../src/content/shared/observatory/ObservationRange.jsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(rangeSource, /import\s*\{[^}]*defaultRecentThreeMonthsWindow[^}]*\}\s*from\s*'\.\.\/\.\.\/\.\.\/pages\/import\/dateRange\.js'/);
+  const resetBlockMatch = rangeSource.match(/\{onReset\s*&&\s*<button[\s\S]*?恢复初始对照<\/button>\}/);
+  assert.ok(resetBlockMatch, 'Expected 恢复初始对照 reset button block in ObservationRange.jsx');
+  assert.match(resetBlockMatch[0], /defaultRecentThreeMonthsWindow\(bounds\)/);
+  assert.doesNotMatch(resetBlockMatch[0], /setDraft\(\{\s*start\s*:\s*bounds\.first\s*,\s*end\s*:\s*bounds\.last\s*\}\)/);
 });

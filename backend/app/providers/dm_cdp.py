@@ -265,13 +265,13 @@ def launch_chrome(port: int, headless: bool, extra: list[str] | None = None) -> 
         args += extra
     args.append("about:blank")
     kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if os.name == "nt":
+    if os.name == "nt" and headless:
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = 0
         kwargs["startupinfo"] = startup
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    else:
+    elif os.name != "nt":
         kwargs["start_new_session"] = True
     return subprocess.Popen(args, **kwargs)
 

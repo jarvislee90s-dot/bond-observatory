@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from backend.app.providers.gap_planner import BondGapPlan
 
 DEFAULT_MAX_FORMULAS = 60
+WINDOWS_COM_MAX_FORMULAS = 400
 IB_METRICS: tuple[str, ...] = ("avg_price", "face_volume", "amount")
 ALL_METRICS: tuple[str, ...] = ("avg_price", "face_volume", "amount", "balance")
 

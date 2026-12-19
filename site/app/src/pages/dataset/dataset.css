@@ -7,6 +7,11 @@
 .dir-toolbar{margin-bottom:10px}
 .dir-toolbar label{display:inline-flex;align-items:center;gap:6px;color:var(--text-2);font-size:12px}
 .dir-toolbar input[type="search"]{min-width:230px}
+.dir-sort-btn{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.dir-sort-btn:hover{color:var(--text)}
+.dir-sort-icon{font-size:11px;opacity:.55}
+.dir-sort-icon.is-active{opacity:1;color:var(--terracotta)}
+th.num .dir-sort-btn{justify-content:flex-end;width:100%}
 
 /* Directory selection bar: pending count, applied state and the one primary action. */
 .selection-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 12px;margin-bottom:10px;background:var(--surface-sunken);border:1px solid var(--border);border-radius:10px}

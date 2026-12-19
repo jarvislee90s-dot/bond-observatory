@@ -1044,6 +1044,12 @@ class _AuthBrowser:
 
 _AUTH_BROWSER = _AuthBrowser()
 _AUTH_LOCK = threading.Lock()
+
+
+def is_auth_browser_active() -> bool:
+    """Return True if the manual DM verification browser window is currently running."""
+    with _AUTH_LOCK:
+        return _AUTH_BROWSER.snapshot().get("state") == "running"
 #: Bumped on every credential save/clear so a stale concurrent verification or auth-browser
 #: completion can never write back a verdict for the previous account.
 _CREDENTIAL_GENERATION = 0

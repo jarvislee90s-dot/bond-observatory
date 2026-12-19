@@ -72,7 +72,7 @@ function DateControls({draft, applied, bounds, disabled, error, onDraft, onApply
 
 export default function WorkbookPanel({
   adapter, members, activeCode, onSelect, range, bounds, revision = 0,
-  onExportCsv, onSheetChange,
+  onOpenExport, onSheetChange,
 }) {
   const {draft, applied, error: rangeError} = range;
   const [sheet, setSheet] = useState('bonds');
@@ -227,7 +227,7 @@ export default function WorkbookPanel({
       <div className="btn-row">
         <label className="label-check"><input type="checkbox" checked={showRaw} onChange={event => setShowRaw(event.target.checked)}/>显示原始字段名</label>
         <label className="label-check"><input type="checkbox" checked={fullPrecision} onChange={event => setFullPrecision(event.target.checked)}/>完整精度</label>
-        <button type="button" className="btn" disabled={!check.applicable} onClick={() => onExportCsv({bondCode: code, table: sheet, start: dateFiltered ? applied.start : '', end: dateFiltered ? applied.end : ''})}>导出本表 CSV</button>
+        <button type="button" className="btn" disabled={!check.applicable} onClick={() => onOpenExport?.({bondCode: code, table: sheet})}>导出数据…</button>
       </div>
     </div>
     <div className="workbook-applied" data-applied-scope>

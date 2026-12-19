@@ -42,6 +42,9 @@ if not triple:
     )
 
 datas = [(str(RESOURCES / name), "resources") for name in RESOURCE_FILES]
+SKILLS_DIR = RESOURCES / "skills"
+if SKILLS_DIR.is_dir():
+    datas.append((str(SKILLS_DIR), "resources/skills"))
 
 hiddenimports = [
     # uvicorn selects its loop and HTTP protocol implementations dynamically.
@@ -79,10 +82,21 @@ hiddenimports = [
     "backend.app.services.issuer_context",
     "backend.app.services.issuer_snapshot",
     "backend.app.services.runtime_guard",
+    "backend.app.mcp_server",
+    "backend.app.services.agent_tools",
+    "backend.app.services.workspace_store",
+    "backend.app.routers.workspaces",
 ]
 if os.name == "nt":
     # Only the Windows COM driver needs these; they are absent on macOS by design.
-    hiddenimports += ["pythoncom", "pywintypes", "win32com", "win32com.client"]
+    hiddenimports += [
+        "pythoncom",
+        "pywintypes",
+        "win32com",
+        "win32com.client",
+        "backend.app.providers.wind_win",
+        "backend.app.providers.wind_batches",
+    ]
 elif sys.platform == "darwin":
     hiddenimports += ["backend.app.providers.wind_mac"]
 else:

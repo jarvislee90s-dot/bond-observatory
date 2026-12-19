@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
-const root=new URL('..',import.meta.url).pathname;
-const shell=readFileSync(root+'src/shell/DesktopShell.jsx','utf8');
-const hooks=readFileSync(root+'src/shell/useImportPlan.js','utf8');
-const importPage=readFileSync(root+'src/pages/ImportPage.jsx','utf8');
+const root=fileURLToPath(new URL('..',import.meta.url));
+const shell=readFileSync(join(root,'src/shell/DesktopShell.jsx'),'utf8');
+const hooks=readFileSync(join(root,'src/shell/useImportPlan.js'),'utf8');
+const importPage=readFileSync(join(root,'src/pages/ImportPage.jsx'),'utf8');
 
 test('shell owns the single plan observer and polls by plan id',()=>{
   assert.match(shell,/useActivePlan/);

@@ -89,13 +89,15 @@ export function MarketPane({series:inputSeries,scale,date,colors,dashes,members,
   },[series]);
   const y=value=>height-30-(value-bounds.min)/(bounds.max-bounds.min)*(height-48);
   const objects=useMemo(()=>new Map(members.map(item=>[item.id,item])),[members]);
-  // Batch paths and interpolated lines use proximity picking. Interactive marks take priority.
+  // All visible observations, box medians, and interpolated estimates use proximity picking so
+  // hovering near a sparse point or curve segment always reveals its tooltip effortlessly.
   const pickables=useMemo(()=>series.flatMap(s=>{
     const item=objects.get(s.id);
-    const dense=s.points.length>DENSE_POINTS?s.points:[];
-    const estimates=s.lines.flatMap(line=>line.filter(p=>p.estimated));
-    return [...dense,...estimates].map(p=>({s,p,item,value:p.value,x:scale.x(p.date),y:y(p.value)}));
-  }),[series,scale,objects,bounds]);
+    const points=s.points.map(p=>({s,p,item,value:p.value,x:scale.x(p.date),y:y(p.value)}));
+    const boxes=mode==='box'?s.boxes.map(b=>({s,p:b,item,value:b.median,statistic:'成交中位数',x:scale.x(b.date),y:y(b.median)})):[];
+    const estimates=s.lines.flatMap(line=>line.filter(p=>p.estimated)).map(p=>({s,p,item,value:p.value,x:scale.x(p.date),y:y(p.value)}));
+    return [...points,...boxes,...estimates];
+  }),[series,scale,objects,bounds,mode]);
   const [hit,setHit]=useState(null);
   const picked=hit?.series===series?hit.point:null;
   const pointDate=picked?.p.date??null;
@@ -151,11 +153,12 @@ export function MarketPane({series:inputSeries,scale,date,colors,dashes,members,
     onClick={e=>{const box=e.currentTarget.getBoundingClientRect(); const x=(e.clientX-box.left)/box.width*scale.width; if(x>=LEFT&&x<=RIGHT) onPin(scale.at(x));}}
     onMouseMove={e=>{
       const {vx,vy}=locate(e);
-      const point=pickObservation(pickables,vx,vy);
+      const point=pickObservation(pickables,vx,vy,18);
       setHit(previous=>previous?.series===series&&previous.point===point?previous:{series,point});
     }}
     onMouseLeave={()=>setHit(null)}>
     {marks}
+    {pointDate&&pointDate!==date&&<DateGuide scale={scale} date={pointDate} height={height}/>}
     <DateGuide scale={scale} date={date} height={height}/><Axis scale={scale} height={height}/>
   </svg>{picked&&<MarketTooltip picked={picked} fixedTenorDate={fixedTenorDate} metricName={metricName} unit={unit} scale={scale} height={height}/>}</div>;
 }
@@ -164,20 +167,54 @@ export function formatVolume(value,unit) {
   const digits=unit==='万元'?0:unit==='亿元'?2:4;
   return value.toLocaleString('zh-CN',{minimumFractionDigits:unit==='亿元'?2:0,maximumFractionDigits:digits});
 }
+function VolumeTooltip({lane,row,unit,scale,height,ma5,ma10,leftPx,topPx,cardWidth,cardHeight}) {
+  const ref=useRef(null);
+  useLayoutEffect(()=>{
+    const node=ref.current;
+    if(!node) return;
+    const x=leftPx, y=topPx;
+    const left=x+12+node.offsetWidth<=cardWidth-4?x+12:Math.max(4,x-12-node.offsetWidth);
+    const top=y+10+node.offsetHeight<=cardHeight-4?y+10:Math.max(4,y-10-node.offsetHeight);
+    node.style.left=left+'px';
+    node.style.top=top+'px';
+  },[leftPx,topPx,cardWidth,cardHeight,row,lane]);
+  return <div ref={ref} role="tooltip" className="bo-volume-tooltip" data-volume-tooltip>
+    <div><strong>{row.date}</strong> · {lane.label}</div>
+    <span>{finite(row.value)?`${formatVolume(row.value,unit)} ${unit}`:row.parts?.[0]?.reason||'缺当日数据'}</span>
+    {ma5&&finite(row.ma5)&&<span>MA5：{formatVolume(row.ma5,unit)} {unit}</span>}
+    {ma10&&finite(row.ma10)&&<span>MA10：{formatVolume(row.ma10,unit)} {unit}</span>}
+    {row.start&&<small>{row.start} 至 {row.end} · {row.tradingDays} 个交易日{row.truncated?' · 边界截短':''}{row.partial?' · 部分覆盖':''}</small>}
+    {lane.stacked&&row.parts?.length>0&&row.parts.map(p=><span key={p.id}><small>{p.name||p.id}：{finite(p.value)?`${formatVolume(p.value,unit)} ${unit}`:p.reason||'缺失'}</small></span>)}
+  </div>;
+}
 export function VolumePane({lanes,scale,colors,onHover,onPin,onLeave,onScroll,unit,scrollRef,onMove,onReorder,ma5,ma10}) {
   const RIGHT=scale.right;
-  return <div className="bo-volume-scroll" ref={scrollRef} onScroll={onScroll} onMouseLeave={onLeave}>
+  const [volTip,setVolTip]=useState(null);
+  return <div className="bo-volume-scroll" ref={scrollRef} onScroll={onScroll} onMouseLeave={()=>{setVolTip(null);onLeave();}}>
     {!lanes.length&&<p className="bo-empty">当前选择没有适用的量能序列。</p>}
     {lanes.map((lane,index)=>{
       const height=96;
       const laneMax=volumeLaneMax(lane.rows,{ma5,ma10});
       const y=value=>height-22-volumePosition(value,laneMax)*(height-39), base=y(0);
       const barWidth=Math.max(.6,Math.min(16,(RIGHT-LEFT)/scale.span*.78));
+      const rowByDate=new Map(lane.rows.map(r=>[r.date,r]));
       const locate=e=>{
         const box=e.currentTarget.getBoundingClientRect();
         const x=(e.clientX-box.left)/box.width*scale.width;
         return x>=LEFT&&x<=RIGHT ? scale.at(x):null;
       };
+      const handleMove=e=>{
+        const day=locate(e);
+        onHover(day);
+        const cardBox=e.currentTarget.parentElement?.getBoundingClientRect();
+        const row=day?rowByDate.get(day):null;
+        if(row&&cardBox){
+          setVolTip({laneId:lane.id,row,leftPx:e.clientX-cardBox.left,topPx:e.clientY-cardBox.top,cardWidth:cardBox.width,cardHeight:cardBox.height});
+        } else {
+          setVolTip(previous=>previous?.laneId===lane.id?null:previous);
+        }
+      };
+      const activeTip=volTip?.laneId===lane.id?volTip:null;
       return <div className="bo-volume-card" key={lane.id} style={lane.stacked?undefined:{borderColor:colors.get(lane.id)}} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();onReorder(e.dataTransfer.getData('text/plain'),lane.id)}}>
       <div className="bo-volume-heading">
         <button type="button" draggable title="拖动排序" aria-label={lane.label+'拖拽排序'} onDragStart={e=>e.dataTransfer.setData('text/plain',lane.id)}>⋮⋮ 拖动</button>
@@ -187,7 +224,7 @@ export function VolumePane({lanes,scale,colors,onHover,onPin,onLeave,onScroll,un
         {lane.stacked&&lane.members.map(member=><span className="bo-volume-member" key={member.id} style={{borderColor:colors.get(member.id)}}>{member.name} · {member.id}</span>)}
       </div><svg data-observatory-plot="volume" viewBox={'0 0 '+scale.width+' '+height} width="100%" height={height}
         preserveAspectRatio="none" role="img" aria-label={lane.label+' · '+unit}
-        onMouseMove={e=>onHover(locate(e))} onMouseLeave={onLeave} onClick={()=>onPin(null)}>
+        onMouseMove={handleMove} onMouseLeave={()=>{setVolTip(null);onLeave();}} onClick={()=>onPin(null)}>
         <line x1={LEFT} x2={RIGHT} y1={base} y2={base} className="bo-gridline"/>
         <text x={LEFT-5} y={y(laneMax)+4} textAnchor="end">{laneMax>0?(formatVolume(laneMax,unit)==='0'?laneMax.toPrecision(2):formatVolume(laneMax,unit)):'0'}</text>
         {lane.rows.map(row=>{
@@ -223,7 +260,7 @@ export function VolumePane({lanes,scale,colors,onHover,onPin,onLeave,onScroll,un
         })}
         {!lane.rows.some(row=>finite(row.value))&&<text x={(LEFT+RIGHT)/2} y="46" textAnchor="middle">{lane.metric==='relative'?'当前范围基期不足或缺当日成交面额':lane.metric==='face'?'区间成交面额无覆盖':'当前范围缺当日成交面额或缺存量'}</text>}
         <Axis scale={scale} height={height}/>
-      </svg></div>;
+      </svg>{activeTip&&<VolumeTooltip lane={lane} row={activeTip.row} unit={unit} scale={scale} height={height} ma5={ma5} ma10={ma10} leftPx={activeTip.leftPx} topPx={activeTip.topPx} cardWidth={activeTip.cardWidth} cardHeight={activeTip.cardHeight}/>}</div>;
     })}
   </div>;
 }

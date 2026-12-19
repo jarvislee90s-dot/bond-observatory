@@ -175,18 +175,17 @@ class WindowsComWindDriver(BaseWindDriver):
             sheet.Range("A1").Value2 = CONTROL_CODE
             sheet.Cells(2, 1).Value2 = _excel_serial(CONTROL_DATE)
             sheet.Cells(2, 1).NumberFormat = "yyyy-mm-dd"
-            formulas = {"b_dq_volume": "C", "b_dq_amount": "D", "b_dq_avgprice": "E"}
-            for index, (metric, column) in enumerate(formulas.items(), 1):
-                function, tail = {
-                    "b_dq_volume": ("b_dq_volume", "10000"),
-                    "b_dq_amount": ("b_dq_amount", "1"),
-                    "b_dq_avgprice": ("b_dq_avgprice", "1"),
-                }[metric]
-                sheet.Cells(1, index + 2).Value2 = metric
-                sheet.Cells(2, index + 2).Formula = f"={function}($A$1,A2,{tail})"
+            control_specs = (
+                ("b_dq_volume", "10000", 3),
+                ("b_dq_amount", "1", 4),
+                ("b_dq_avgprice", "1", 5),
+            )
+            for metric, tail, col in control_specs:
+                sheet.Cells(1, col).Value2 = metric
+                sheet.Cells(2, col).Formula = f"={metric}($A$1,A2,{tail})"
             self._app.Calculate()
-            for index, (metric, column) in enumerate(formulas.items(), 4):
-                values, settled = self._stable_read(sheet, column, 1)
+            for metric, _, col in control_specs:
+                values, settled = self._stable_read(sheet, col, 1)
                 value = values[0] if values else None
                 expected = CONTROL_EXPECTED[metric]
                 if not settled:
@@ -242,6 +241,16 @@ class WindowsComWindDriver(BaseWindDriver):
                     if not settled or state not in ("number", "blank"):
                         row["confirmed"], row["status"] = False, "pending"
                     row[metric] = value
+                if row["confirmed"]:
+                    vals = [parse_wind_cell_value(row.get(k)) for k in ("b_dq_avgprice", "b_dq_volume", "b_dq_amount")]
+                    if all(v is not None and v == 0.0 for v in vals):
+                        row["status"] = "no_trade"
+                        row["no_trade_basis"] = "wind_explicit_zero"
+                    elif all(v is None for v in vals) and all(
+                        cell_state(row.get(k)) == "blank" for k in ("b_dq_avgprice", "b_dq_volume", "b_dq_amount")
+                    ):
+                        row["status"] = "no_trade"
+                        row["no_trade_basis"] = "wind_stable_blank"
                 rows.append(row)
         return rows
 
@@ -261,3 +270,159 @@ class WindowsComWindDriver(BaseWindDriver):
                              "confirmed": bool(settled and state in ("number", "blank")),
                              "status": "ok" if settled and state in ("number", "blank") else "pending"})
         return rows
+
+
+def _normalize_range_matrix(raw, row_count: int, col_count: int = 4) -> list[list]:
+    """Normalize Excel COM Range.Value2 into a ``row_count x col_count`` matrix."""
+    if row_count <= 0:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        return [[raw] + [None] * (col_count - 1)] + [[None] * col_count for _ in range(row_count - 1)]
+    if raw and not isinstance(raw[0], (list, tuple)):
+        rows = [list(raw[:col_count]) + [None] * max(0, col_count - len(raw))]
+        rows.extend([[None] * col_count for _ in range(row_count - 1)])
+        return rows[:row_count]
+    matrix: list[list] = []
+    for idx in range(row_count):
+        src = list(raw[idx]) if idx < len(raw) and isinstance(raw[idx], (list, tuple)) else []
+        padded = src[:col_count] + [None] * max(0, col_count - len(src))
+        matrix.append(padded)
+    return matrix
+
+
+class WindowsComWindBatchSession:
+    """Single-workbook, multi-metric Windows COM execution session (R08 parity)."""
+
+    _METRIC_COLS: tuple[tuple[str, str, int], ...] = (
+        ("avg_price", "b_dq_avgprice", 0),
+        ("face_volume", "b_dq_volume", 1),
+        ("amount", "b_dq_amount", 2),
+        ("balance", "b_info_outstandingbalance", 3),
+    )
+
+    def __init__(self, driver: WindowsComWindDriver, session_tag: str) -> None:
+        self.driver = driver
+        self.session_tag = session_tag
+        self.workbook_name: str | None = None
+        self.control_verified = False
+
+    def open_workbook(self) -> str:
+        if self.workbook_name is not None:
+            return self.workbook_name
+        self.driver._open()
+        self.workbook_name = f"wincom-{self.session_tag}"
+        return self.workbook_name
+
+    def run_control(self) -> None:
+        """Verify Wind add-in readiness once per session using CONTROL_CODE / CONTROL_DATE."""
+        from backend.app.providers.wind_batches import WindBatch, WindBatchRow
+
+        if self.workbook_name is None:
+            self.open_workbook()
+        ctrl = WindBatch(
+            batch_index=0,
+            batch_id=f"{self.session_tag}-ctrl",
+            rows=(WindBatchRow(CONTROL_CODE, "IB", CONTROL_DATE, ("avg_price", "face_volume", "amount")),),
+            formula_count=3,
+            bond_codes=(CONTROL_CODE,),
+        )
+        rows = self.run_batch(ctrl)
+        if not rows or not rows[0].get("confirmed"):
+            raise WindDriverUnavailableError("WIND_CONTROL_CHECK_FAILED: 正控未确认")
+        row = rows[0]
+        for metric, expected in CONTROL_EXPECTED.items():
+            value = row.get(metric)
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(float(value)):
+                raise WindDriverUnavailableError(f"WIND_CONTROL_CHECK_FAILED: {metric} 无有效数值（{value!r}）")
+            if abs(float(value) - expected) > max(0.01, abs(expected) * 1e-8):
+                raise WindDriverUnavailableError(
+                    f"WIND_CONTROL_CHECK_FAILED: {metric} 期望 {expected}，实际 {value}"
+                )
+        self.control_verified = True
+
+    def _poll_batch_matrix(self, sheet, batch) -> tuple[list[list], bool]:
+        row_count = len(batch.rows)
+        started = time.monotonic()
+        previous = None
+        stable_since = None
+        last = [[None] * 4 for _ in range(row_count)]
+        value_range = sheet.Range(sheet.Cells(2, 3), sheet.Cells(row_count + 1, 6))
+        while time.monotonic() - started < 180:
+            if self.driver._pythoncom is not None:
+                self.driver._pythoncom.PumpWaitingMessages()
+            last = _normalize_range_matrix(value_range.Value2, row_count, 4)
+            snapshot = tuple(tuple(r) for r in last)
+            calculating = int(getattr(self.driver._app, "CalculationState", 0) or 0) != 0
+            ready = not calculating and all(
+                cell_state(last[r_idx][col_offset]) in ("number", "blank")
+                for r_idx, row_spec in enumerate(batch.rows)
+                for metric, _, col_offset in self._METRIC_COLS
+                if metric in row_spec.metrics
+            )
+            if ready and snapshot == previous:
+                stable_since = stable_since or time.monotonic()
+                if time.monotonic() - stable_since >= self.driver.stable_seconds:
+                    return last, True
+            else:
+                previous = snapshot
+                stable_since = None
+            time.sleep(0.1)
+        return last, False
+
+    def run_batch(self, batch) -> list[dict]:
+        if self.workbook_name is None:
+            self.open_workbook()
+        if not batch.rows:
+            return []
+        sheet = self.driver._sheet()
+        sheet.Cells.Clear()
+        row_count = len(batch.rows)
+        headers = ("bond_code", "trade_date", "b_dq_avgprice", "b_dq_volume", "b_dq_amount", "b_info_outstandingbalance")
+        sheet.Range(sheet.Cells(1, 1), sheet.Cells(1, 6)).Value2 = [headers]
+
+        id_rows: list[tuple[str, int]] = []
+        formula_rows: list[tuple[str, str, str, str]] = []
+        for row_idx, row_spec in enumerate(batch.rows, 2):
+            id_rows.append((row_spec.bond_code, _excel_serial(row_spec.trade_date)))
+            formula_rows.append((
+                f"=b_dq_avgprice(A{row_idx},B{row_idx},1)" if "avg_price" in row_spec.metrics else "",
+                f"=b_dq_volume(A{row_idx},B{row_idx},10000)" if "face_volume" in row_spec.metrics else "",
+                f"=b_dq_amount(A{row_idx},B{row_idx},1)" if "amount" in row_spec.metrics else "",
+                f"=b_info_outstandingbalance(A{row_idx},B{row_idx})" if "balance" in row_spec.metrics else "",
+            ))
+        sheet.Range(sheet.Cells(2, 1), sheet.Cells(row_count + 1, 2)).Value2 = id_rows
+        sheet.Range(sheet.Cells(2, 2), sheet.Cells(row_count + 1, 2)).NumberFormat = "yyyy-mm-dd"
+        sheet.Range(sheet.Cells(2, 3), sheet.Cells(row_count + 1, 6)).Formula = formula_rows
+
+        self.driver._app.Calculate()
+        matrix, settled = self._poll_batch_matrix(sheet, batch)
+
+        results: list[dict] = []
+        for r_idx, row_spec in enumerate(batch.rows):
+            vals = matrix[r_idx]
+            row_out: dict = {
+                "bond_code": row_spec.bond_code,
+                "trade_date": row_spec.trade_date,
+                "b_dq_avgprice": parse_wind_cell_value(vals[0]) if "avg_price" in row_spec.metrics else None,
+                "b_dq_volume": parse_wind_cell_value(vals[1]) if "face_volume" in row_spec.metrics else None,
+                "b_dq_amount": parse_wind_cell_value(vals[2]) if "amount" in row_spec.metrics else None,
+                "b_info_outstandingbalance": parse_wind_cell_value(vals[3]) if "balance" in row_spec.metrics else None,
+                "confirmed": True,
+                "status": "ok",
+                "session_tag": self.session_tag,
+                "workbook_name": self.workbook_name,
+            }
+            for metric, _, col_offset in self._METRIC_COLS:
+                if metric in row_spec.metrics and (not settled or cell_state(vals[col_offset]) not in ("number", "blank")):
+                    row_out["confirmed"] = False
+                    row_out["status"] = "pending"
+                    break
+            results.append(row_out)
+        return results
+
+    def close_workbook(self) -> None:
+        try:
+            self.driver.close()
+        finally:
+            self.workbook_name = None
+            self.control_verified = False

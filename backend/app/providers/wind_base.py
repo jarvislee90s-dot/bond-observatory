@@ -54,6 +54,8 @@ def cell_state(value: Any) -> str:
         return "blank"
     if isinstance(value, bool):
         return "invalid"
+    if isinstance(value, int) and (value & 0xFFFFFFFF) in EXCEL_ERRORS:
+        return "pending"
     if isinstance(value, (int, float)):
         return "number" if math.isfinite(float(value)) else "invalid"
     text = str(value).strip()

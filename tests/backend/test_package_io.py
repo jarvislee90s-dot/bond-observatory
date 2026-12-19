@@ -188,3 +188,39 @@ def test_import_rejects_oversize_and_bad_magic(tmp_path):
         response = client.post("/api/packages/export", headers=_auth(), json={"format": "sqlite", "bond_codes": ["149975.SZ"], "include_public": True})
         assert response.status_code == 200
         assert response.content.startswith(b"SQLite format 3\x00")
+
+
+def test_xlsx_export_bilingual_headers_dictionary_and_roundtrip(tmp_path):
+    code = "148775.SZ"
+    # Multi-sheet subset + bilingual header + dictionary sheet
+    package = tmp_path / "bilingual.xlsx"
+    export_package(
+        GOLDEN,
+        "xlsx",
+        [code],
+        False,
+        package,
+        tables=["bonds", "dm_valuations"],
+        chinese_headers=True,
+        include_dictionary=True,
+    )
+    workbook = openpyxl.load_workbook(package, read_only=True, data_only=True)
+    assert set(workbook.sheetnames) == {"schema_meta", "字段字典", "债券基本要素", "DM 每日估值"}
+    bonds_rows = list(workbook["债券基本要素"].iter_rows(values_only=True))
+    assert bonds_rows[0][0] == "券码"
+    assert bonds_rows[1][0] == "bond_code"
+    assert bonds_rows[2][0] == code
+    dict_rows = list(workbook["字段字典"].iter_rows(values_only=True))
+    assert dict_rows[0][0] == "表英文名"
+    assert any(row[0] == "dm_valuations" and row[3] == "clean_price" and row[5] == "元" for row in dict_rows[1:])
+    workbook.close()
+
+    # Re-importing the bilingual workbook with the dictionary sheet must skip row 2 and ignore 字段字典.
+    target = tmp_path / "target_bilingual.sqlite"
+    init_database(target)
+    preview = preview_package(target, package, "xlsx")
+    assert preview["blocked_new_bonds"] == []
+    commit_package(target, preview["preview_token"])
+    with sqlite3.connect(target) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM bonds WHERE bond_code=?", (code,)).fetchone()[0] == 1
+        assert connection.execute("SELECT COUNT(*) FROM dm_valuations WHERE bond_code=?", (code,)).fetchone()[0] > 0

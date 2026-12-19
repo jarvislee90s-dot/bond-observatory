@@ -63,11 +63,41 @@ def _excel_installation() -> tuple[bool, str | None, list[str]]:
     only then falls back to the common directories.
     """
     if os.name == "nt":
-        for root in (os.environ.get("PROGRAMFILES", r"C:\Program Files"),
-                     os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")):
-            candidate = Path(root) / "Microsoft Office" / "root" / "Office16" / "EXCEL.EXE"
-            if candidate.is_file():
-                return True, str(candidate), []
+        roots = (
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+        )
+        relative_candidates = (
+            Path("Microsoft Office") / "root" / "Office16" / "EXCEL.EXE",
+            Path("Microsoft Office") / "Office16" / "EXCEL.EXE",
+            Path("Microsoft Office") / "Office15" / "EXCEL.EXE",
+        )
+        for root in roots:
+            for rel in relative_candidates:
+                candidate = Path(root) / rel
+                if candidate.is_file():
+                    return True, str(candidate), []
+        try:
+            import winreg
+
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                for subkey in (
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+                    r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\excel.exe",
+                ):
+                    try:
+                        with winreg.OpenKey(hive, subkey) as key:
+                            val, _ = winreg.QueryValueEx(key, "")
+                            cleaned = str(val or "").strip().strip('"')
+                            if cleaned and Path(cleaned).is_file():
+                                return True, cleaned, []
+                    except OSError:
+                        continue
+        except Exception:
+            pass
+        which_excel = shutil.which("EXCEL.EXE")
+        if which_excel and Path(which_excel).is_file():
+            return True, which_excel, []
         return False, None, []
     if sys.platform != "darwin":
         return False, None, []
@@ -104,7 +134,26 @@ def _excel_installation() -> tuple[bool, str | None, list[str]]:
 
 
 def _wind_addin_present() -> bool:
-    """The Wind Excel add-in is a native dylib bundle under the Office group container."""
+    """Check whether the Wind Excel add-in is installed on macOS or registered on Windows."""
+    if os.name == "nt":
+        try:
+            import winreg
+
+            checks = (
+                (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Office\Excel\Addins\WDF.Addin"),
+                (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Office\Excel\Addins\WDF.Addin"),
+                (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Office\Excel\Addins\WDF.Addin"),
+                (winreg.HKEY_CLASSES_ROOT, "WDF.Addin"),
+            )
+            for hive, subkey in checks:
+                try:
+                    with winreg.OpenKey(hive, subkey):
+                        return True
+                except OSError:
+                    continue
+        except Exception:
+            return False
+        return False
     if sys.platform != "darwin":
         return False
     root = Path.home() / "Library/Group Containers/UBF8T346G9.Office/User Content.localized/Add-ins/WindAddin"
@@ -180,16 +229,34 @@ class WindProvider(BaseProvider):
         }
 
     def supports_batch_session(self) -> bool:
-        """True when this provider uses the macOS single-workbook multi-metric session."""
-        from backend.app.providers.wind_mac import MacOsAppleScriptWindDriver
-        return isinstance(self._driver, MacOsAppleScriptWindDriver)
+        """True when this provider uses a single-workbook multi-metric session."""
+        if self.driver == "mac_applescript":
+            from backend.app.providers.wind_mac import MacOsAppleScriptWindDriver
+            return isinstance(self._driver, MacOsAppleScriptWindDriver)
+        if self.driver == "win_com":
+            from backend.app.providers.wind_win import WindowsComWindDriver
+            return isinstance(self._driver, WindowsComWindDriver)
+        return False
+
+    def preferred_batch_max_formulas(self) -> int:
+        """Windows COM handles much larger single-sheet formula blocks efficiently."""
+        from backend.app.providers.wind_batches import DEFAULT_MAX_FORMULAS, WINDOWS_COM_MAX_FORMULAS
+        return WINDOWS_COM_MAX_FORMULAS if self.driver == "win_com" else DEFAULT_MAX_FORMULAS
 
     def open_batch_session(self, session_tag: str, *, should_pause: Callable[[], bool] | None = None):
-        """Open a single-workbook WindBatchSession and run positive control once."""
-        from backend.app.providers.wind_mac import MacOsAppleScriptWindDriver, WindBatchSession
-        if not isinstance(self._driver, MacOsAppleScriptWindDriver):
-            raise WindUnavailableError("batch session requires macOS AppleScript Wind driver")
-        sess = WindBatchSession(self._driver, session_tag)
+        """Open a single-workbook batch session and run positive control once."""
+        if self.driver == "win_com":
+            from backend.app.providers.wind_win import WindowsComWindBatchSession, WindowsComWindDriver
+            if not isinstance(self._driver, WindowsComWindDriver):
+                raise WindUnavailableError("batch session requires Windows COM Wind driver")
+            sess = WindowsComWindBatchSession(self._driver, session_tag)
+        elif self.driver == "mac_applescript":
+            from backend.app.providers.wind_mac import MacOsAppleScriptWindDriver, WindBatchSession
+            if not isinstance(self._driver, MacOsAppleScriptWindDriver):
+                raise WindUnavailableError("batch session requires macOS AppleScript Wind driver")
+            sess = WindBatchSession(self._driver, session_tag)
+        else:
+            raise WindUnavailableError("batch session requires a supported Wind driver")
         try:
             sess.open_workbook()
             if should_pause and should_pause():

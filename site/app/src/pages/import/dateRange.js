@@ -22,9 +22,37 @@ export function shiftChinaYears(isoDate, deltaYears) {
   return `${String(targetYear).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
+export function shiftChinaMonths(isoDate, deltaMonths) {
+  const [yStr, mStr, dStr] = String(isoDate).split('-');
+  const totalMonths = Number(yStr) * 12 + (Number(mStr) - 1) + deltaMonths;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12 + 1;
+  const maxDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  const clampedDay = Math.min(Number(dStr), maxDay);
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 export function defaultChinaOneYearRange(now = new Date()) {
   const end = chinaTodayIso(now);
   return { start: shiftChinaYears(end, -1), end };
+}
+
+export function defaultChinaThreeMonthsRange(now = new Date()) {
+  const end = chinaTodayIso(now);
+  return { start: shiftChinaMonths(end, -3), end };
+}
+
+export function defaultRecentThreeMonthsWindow(bounds) {
+  const first = bounds?.first || '';
+  const last = bounds?.last || '';
+  if (first && last) {
+    const candidateStart = shiftChinaMonths(last, -3);
+    return {
+      start: candidateStart > first ? candidateStart : first,
+      end: last,
+    };
+  }
+  return { start: first, end: last };
 }
 
 export function computeLifeCycleRange(confirmedBonds = [], now = new Date()) {

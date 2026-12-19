@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {createServer} from 'vite';
+import {fileURLToPath} from 'node:url';
 import {normalizeTheme,applyTheme} from '../src/styles/themeState.js';
 
 
@@ -18,17 +19,18 @@ test('theme default, persistence and invalid fallback',()=>{
 });
 
 async function withServer(run) {
-  const server=await createServer({root:new URL('..',import.meta.url).pathname,logLevel:'silent',server:{middlewareMode:true},appType:'custom'});
+  const server=await createServer({root:fileURLToPath(new URL('..',import.meta.url)),logLevel:'silent',server:{middlewareMode:true},appType:'custom'});
   try{return await run(server)}finally{await server.close()}
 }
 
-test('desktop shell has exactly four navigation items and no extra slot by default',async()=>{
+test('desktop shell has exactly five navigation items and no extra slot by default',async()=>{
   await withServer(async server=>{
     const {default:DesktopShell}=await server.ssrLoadModule('/src/shell/DesktopShell.jsx');
     const adapter={getSettingsStatus:async()=>({tableCounts:{bonds:24}})};
     const html=renderToStaticMarkup(React.createElement(DesktopShell,{adapter}));
-    assert.equal((html.match(/data-nav-item=/g)||[]).length,4);
-    for(const label of ['分析看板','数据导入','数据集浏览器','设置'])assert.ok(html.includes(label));
+    const navItems=[...html.matchAll(/data-nav-item="([^"]+)"/g)].map(m=>m[1]);
+    assert.deepEqual(navItems,['dashboard','workspaces','import','dataset','settings']);
+    for(const label of ['分析看板','自选方案','数据导入','数据集浏览器','设置'])assert.ok(html.includes(label));
     assert.ok(!html.includes('data-extra-nav'));
     assert.ok(!html.includes('⌘K')&&!html.includes('Ctrl+K'));
     assert.ok(!/sim-bar|tier-legend|class="tier"/.test(html));

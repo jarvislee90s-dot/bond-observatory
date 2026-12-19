@@ -105,35 +105,59 @@ def _drop_key_if_unused() -> None:
     (directory / KEY_FILE).unlink(missing_ok=True)
 
 
+if os.name == "nt":
+    import ctypes as _ctypes
+    from ctypes import wintypes as _wintypes
+
+    class _DATA_BLOB(_ctypes.Structure):
+        _fields_ = [("cbData", _wintypes.DWORD), ("pbData", _ctypes.POINTER(_ctypes.c_char))]
+
+    _P_DATA_BLOB = _ctypes.POINTER(_DATA_BLOB)
+    _crypt32 = _ctypes.windll.crypt32
+    _kernel32 = _ctypes.windll.kernel32
+    _crypt32.CryptProtectData.argtypes = [
+        _P_DATA_BLOB,
+        _wintypes.LPCWSTR,
+        _P_DATA_BLOB,
+        _wintypes.LPVOID,
+        _wintypes.LPVOID,
+        _wintypes.DWORD,
+        _P_DATA_BLOB,
+    ]
+    _crypt32.CryptProtectData.restype = _wintypes.BOOL
+    _crypt32.CryptUnprotectData.argtypes = [
+        _P_DATA_BLOB,
+        _ctypes.POINTER(_wintypes.LPWSTR),
+        _P_DATA_BLOB,
+        _wintypes.LPVOID,
+        _wintypes.LPVOID,
+        _wintypes.DWORD,
+        _P_DATA_BLOB,
+    ]
+    _crypt32.CryptUnprotectData.restype = _wintypes.BOOL
+    _kernel32.LocalFree.argtypes = [_wintypes.HLOCAL]
+    _kernel32.LocalFree.restype = _wintypes.HLOCAL
+
+
 def _dpapi(data: bytes, protect: bool) -> bytes:
     """Windows DPAPI round-trip; a no-op elsewhere."""
     if os.name != "nt":
         return data
-    import ctypes
-    from ctypes import wintypes
 
-    class DATA_BLOB(ctypes.Structure):
-        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-
-    def blob(payload: bytes) -> DATA_BLOB:
-        buffer = ctypes.create_string_buffer(payload, len(payload))
-        return DATA_BLOB(len(payload), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
-
-    def to_bytes(blob_value: DATA_BLOB) -> bytes:
-        return ctypes.string_at(blob_value.pbData, blob_value.cbData)
-
-    source, target = blob(data), DATA_BLOB()
-    crypt32 = ctypes.windll.crypt32
+    buffer = _ctypes.create_string_buffer(data, len(data))
+    source = _DATA_BLOB(len(data), _ctypes.cast(buffer, _ctypes.POINTER(_ctypes.c_char)))
+    target = _DATA_BLOB()
     if protect:
-        ok = crypt32.CryptProtectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target))
+        ok = _crypt32.CryptProtectData(_ctypes.byref(source), None, None, None, None, 0, _ctypes.byref(target))
     else:
-        ok = crypt32.CryptUnprotectData(ctypes.byref(source), None, None, None, None, 0, ctypes.byref(target))
+        ok = _crypt32.CryptUnprotectData(_ctypes.byref(source), None, None, None, None, 0, _ctypes.byref(target))
     if not ok:
         raise CredentialError("DPAPI_OPERATION_FAILED")
     try:
-        return to_bytes(target)
+        _ = buffer
+        return _ctypes.string_at(target.pbData, target.cbData)
     finally:
-        ctypes.windll.kernel32.LocalFree(target.pbData)
+        _kernel32.LocalFree(target.pbData)
 
 
 def _aad(name: str) -> bytes:

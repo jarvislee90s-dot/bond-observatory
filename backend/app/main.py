@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.db.bootstrap import bootstrap_cold_start
 from backend.app.db.connection import enable_wal, open_connection
 from backend.app.paths import resolve_resource_path
-from backend.app.routers import dataset, import_routes, observatory, system
+from backend.app.routers import dataset, import_routes, observatory, system, workspaces
 from backend.app.security import ALLOWED_ORIGIN_PATTERN, LocalSecurityMiddleware
 from backend.app.services import balance_units, executor_guard, import_engine
 from backend.app.services.observatory_query import get_meta
@@ -79,7 +79,7 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
         allow_credentials=False,
         # DELETE is required by the credential/session clearing endpoints: without it the
         # browser's preflight is answered 400 and the settings card can never clear.
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Local-Token"],
         max_age=600,
     )
@@ -91,6 +91,7 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
     app.include_router(packages.router)
     app.include_router(import_routes.router)
     app.include_router(import_routes.settings_router)
+    app.include_router(workspaces.router)
     # Phase 2 C: acquire the OS-level per-work-database execution lock *before* startup
     # recovery.  A second live instance on the same DB must not requeue the running
     # instance's in-flight items or claim execution; it reports a conflict instead.  The

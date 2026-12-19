@@ -129,6 +129,21 @@ export const PUBLIC_SHEETS = [
 
 export const SHEET_BY_KEY = new Map([...BOND_SHEETS, ...PUBLIC_SHEETS].map(sheet => [sheet.key, sheet]));
 
+export const TABLE_META = {
+  bonds: {label: '债券基本要素', source: 'DM / Wind', desc: '单只债券主档信息（简称、发行人、起息/行权/到期日、条款）'},
+  dm_trades: {label: 'DM 逐笔成交', source: 'DM', desc: '逐笔成交净价、收益率、成交面额与来源渠道'},
+  dm_valuations: {label: 'DM 每日估值', source: 'DM', desc: '日频中债/估值净价、YTM/YTE、待偿期'},
+  wind_interbank_daily: {label: 'Wind 银行间日量价', source: 'Wind', desc: '银行间债券日均净价、成交面额/金额与查询状态'},
+  dm_exchange_daily: {label: 'DM 交易所日量价', source: 'DM', desc: '交易所债券日均净价、成交面额/金额与成交笔数'},
+  historical_outstanding: {label: '历史存续余额', source: 'DM / Wind', desc: '日频存量余额（单位：万元）与近似标记'},
+  market_calendar: {label: '交易日历', source: '公共', desc: '银行间及交易所开市日历'},
+  curve_registry: {label: '曲线登记', source: '公共', desc: '基准曲线族、类型与期限点元数据'},
+  benchmark_curves: {label: '基准曲线', source: '中债 / 公共', desc: '各曲线按日期和期限的基准收益率'},
+  schema_meta: {label: '数据库元信息', source: '系统内部', desc: 'Schema 版本与单位口径记录'},
+  import_plans: {label: '采集导入方案', source: '系统内部', desc: '批量采集任务状态与摘要'},
+  import_plan_items: {label: '方案券明细', source: '系统内部', desc: '每个导入方案中单券执行进度'},
+};
+
 const INTERBANK = new Set(['IB']);
 const EXCHANGE = new Set(['SH', 'SZ', 'BJ']);
 

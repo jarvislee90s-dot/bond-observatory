@@ -76,8 +76,11 @@ function exportPlots(node,guide) {
   const serialized=serializeSvgWithComputedTheme(root);root.remove();
   download(new Blob([serialized],{type:'image/svg+xml'}),'信用事件行情.svg');
 }
-export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart,onSelectionItems,dataRevision=0}){
+export default function Observatory({adapter,meta,selectedMap,shared,active,onRange,onUseDefault,onToggle,defaultStart,onSelectionItems,dataRevision=0,marketRange=null,stateRef,restoreSignal,onStateChange}){
   const {ids,hidden,start,end}=shared;
+  const defaultFamily=meta.curveFamilies[0]||'';
+  const defaultMarket=()=>({metric:'yield',mode:'median',period:'day',showValues:true,showTrades:true,interpolate:false,maxGap:30,family:defaultFamily});
+  const defaultVolume=()=>({metric:'face',stacked:true,faceUnit:'万元',ma5:false,ma10:false,window:20,baselineMode:'strict'});
   // Data bounds drive the default window; the published calendar is the wider selectable
   // envelope so NO_TRADE-only days outside the DM valuation span can still be inspected.
   const {first,last}=meta.observationBounds?.first?meta.observationBounds:meta.calendarBounds;
@@ -85,12 +88,17 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
   const [tenorDate,setTenorDate]=useState(start),[tenorDraft,setTenorDraft]=useState(start),[tenorError,setTenorError]=useState('');
   const [tenorBasis,setTenorBasis]=useState('fixed');
   const [priceHoverDate,setPriceHoverDate]=useState(null);
-  useEffect(()=>{setTenorDate(start);setTenorDraft(start);setTenorError('')},[start]);
+  const prevStartRef=useRef(start);
+  useEffect(()=>{
+    if(prevStartRef.current===start)return;
+    prevStartRef.current=start;
+    setTenorDate(start);setTenorDraft(start);setTenorError('');
+  },[start]);
   const resetTenor=value=>{setTenorDate(value);setTenorDraft(value);setTenorError('')};
   const applyTenor=()=>{const value=parseDateInput(tenorDraft);if(value)resetTenor(value);else setTenorError('请输入有效日期，格式为 YYYY-MM-DD 或 YYYYMMDD。')};
   const [hover,setHover]=useState(null),[pin,setPin]=useState(null);
   const [pricePinDate,setPricePinDate]=useState(null);
-  const [market,setMarket]=useState({metric:'yield',mode:'median',period:'day',showValues:true,showTrades:true,interpolate:false,maxGap:30,family:meta.curveFamilies[0]||''});
+  const [market,setMarket]=useState(defaultMarket);
   const [detailOpen,setDetailOpen]=useState(false);
   const [sourceStatus,setSourceStatus]=useState('');
   const [sourceDrawer,setSourceDrawer]=useState({open:false,rows:[]});
@@ -101,11 +109,56 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
   const toggleIssuer=issuer=>setLockedIssuer(prev=>prev===issuer?null:issuer);
   const [volumeOrder,setVolumeOrder]=useState({bond:[],issuer:[]});
   const [volumeOpen,setVolumeOpen]=useState(true);
-  const [volume,setVolume]=useState({metric:'face',stacked:true,faceUnit:'万元',ma5:false,ma10:false,window:20,baselineMode:'strict'});
+  const [volume,setVolume]=useState(defaultVolume);
   const [periodDraft,setPeriodDraft]=useState({anchor:end,period:'1'});
   const [periodApplied,setPeriodApplied]=useState(null);
   const [periodError,setPeriodError]=useState('');
   const [periodData,setPeriodData]=useState({key:'',data:EMPTY,error:''});
+  const compareStateRef=useRef(null);
+  const [compareRestoreSignal,setCompareRestoreSignal]=useState(null);
+  const lastRestoreKeyRef=useRef(null);
+  const skipNextPinResetRef=useRef(false);
+  const prevSelectedRangeRef=useRef({selected:'',start,end});
+  const justRestoredRef=useRef(false);
+  const snapshotJsonRef=useRef('');
+  if(stateRef){
+    stateRef.current={
+      marketRange:marketRange?{...marketRange}:null,
+      tenorBasis,
+      tenorDate,
+      market:{
+        metric:market.metric,
+        mode:market.mode,
+        period:market.period,
+        showValues:market.showValues,
+        showTrades:market.showTrades,
+        interpolate:market.interpolate,
+        maxGap:market.maxGap,
+        family:market.family,
+      },
+      colorMode,
+      legendMode,
+      legendDefinitions:Array.isArray(legendDefinitions)?legendDefinitions.map(d=>({...d})):[],
+      volumeOpen,
+      volume:{
+        metric:volume.metric,
+        stacked:volume.stacked,
+        faceUnit:volume.faceUnit,
+        ma5:volume.ma5,
+        ma10:volume.ma10,
+        window:volume.window,
+        baselineMode:volume.baselineMode,
+      },
+      volumeOrder:{
+        bond:[...(volumeOrder.bond||[])],
+        issuer:[...(volumeOrder.issuer||[])],
+      },
+      periodApplied:periodApplied?{...periodApplied}:null,
+      pricePinDate,
+      pin,
+      get compare(){return compareStateRef.current??null;},
+    };
+  }
   useEffect(()=>{if(!periodApplied)setPeriodDraft(prev=>({...prev,anchor:end}))},[end,periodApplied]);
   const applyPeriod=()=>{
     const anchor=parseDateInput(periodDraft.anchor), n=Number(periodDraft.period);
@@ -170,6 +223,97 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
   const marketDashes=colorMode==='issuer'?solidDashes:issuerDashes.current;
   const requestedIds=visible.map(item=>item.id);
   const selected=requestedIds.join('|');
+  useEffect(()=>{
+    if(!restoreSignal||restoreSignal.key==null||restoreSignal.key===lastRestoreKeyRef.current)return;
+    lastRestoreKeyRef.current=restoreSignal.key;
+    justRestoredRef.current=true;
+    const value=restoreSignal.value;
+    if(value&&typeof value==='object'){
+      setTenorBasis(value.tenorBasis==='dynamic'?'dynamic':'fixed');
+      if(typeof value.tenorDate==='string'&&value.tenorDate){
+        setTenorDate(value.tenorDate);
+        setTenorDraft(value.tenorDate);
+        setTenorError('');
+      }else{
+        setTenorDate(start);
+        setTenorDraft(start);
+        setTenorError('');
+      }
+      const nextMarket=defaultMarket();
+      if(value.market&&typeof value.market==='object'){
+        const m=value.market;
+        if(['price','yield','spread'].includes(m.metric))nextMarket.metric=m.metric;
+        if(['scatter','box','median'].includes(m.mode))nextMarket.mode=m.mode;
+        if(['day','week','month'].includes(m.period))nextMarket.period=m.period;
+        if(typeof m.showValues==='boolean')nextMarket.showValues=m.showValues;
+        if(typeof m.showTrades==='boolean')nextMarket.showTrades=m.showTrades;
+        if(typeof m.interpolate==='boolean')nextMarket.interpolate=m.interpolate;
+        if(Number.isFinite(Number(m.maxGap))&&Number(m.maxGap)>=1)nextMarket.maxGap=Math.min(250,Math.max(1,Math.trunc(Number(m.maxGap))));
+        if(typeof m.family==='string'&&m.family)nextMarket.family=m.family;
+      }
+      setMarket(nextMarket);
+      setColorMode(value.colorMode==='issuer'?'issuer':'bond');
+      setLegendMode(value.legendMode==='custom'?'custom':'issuer');
+      setLegendDefinitions(Array.isArray(value.legendDefinitions)?value.legendDefinitions.map(d=>({...d})):[]);
+      setVolumeOpen(typeof value.volumeOpen==='boolean'?value.volumeOpen:true);
+      const nextVolume=defaultVolume();
+      if(value.volume&&typeof value.volume==='object'){
+        const v=value.volume;
+        if(['turnover','face','relative'].includes(v.metric))nextVolume.metric=v.metric;
+        if(typeof v.stacked==='boolean')nextVolume.stacked=v.stacked;
+        if(v.faceUnit==='亿元'||v.faceUnit==='万元')nextVolume.faceUnit=v.faceUnit;
+        if(typeof v.ma5==='boolean')nextVolume.ma5=v.ma5;
+        if(typeof v.ma10==='boolean')nextVolume.ma10=v.ma10;
+        if(Number.isFinite(Number(v.window))&&Number(v.window)>=1)nextVolume.window=Math.min(60,Math.max(1,Math.trunc(Number(v.window))));
+        if(v.baselineMode==='valid'||v.baselineMode==='strict')nextVolume.baselineMode=v.baselineMode;
+      }
+      setVolume(nextVolume);
+      setVolumeOrder({
+        bond:Array.isArray(value.volumeOrder?.bond)?[...value.volumeOrder.bond]:[],
+        issuer:Array.isArray(value.volumeOrder?.issuer)?[...value.volumeOrder.issuer]:[],
+      });
+      if(value.periodApplied&&typeof value.periodApplied==='object'&&value.periodApplied.anchor&&Number.isInteger(Number(value.periodApplied.period))){
+        const pa={anchor:String(value.periodApplied.anchor),period:Number(value.periodApplied.period)};
+        setPeriodApplied(pa);
+        setPeriodDraft({anchor:pa.anchor,period:String(pa.period)});
+        setPeriodError('');
+      }else{
+        setPeriodApplied(null);
+        setPeriodDraft({anchor:end,period:'1'});
+        setPeriodError('');
+      }
+      setPricePinDate(typeof value.pricePinDate==='string'?value.pricePinDate:null);
+      const nextPin=typeof value.pin==='string'&&value.pin?value.pin:null;
+      if(nextPin){
+        const prevRange=prevSelectedRangeRef.current;
+        if(prevRange.selected!==selected||prevRange.start!==start||prevRange.end!==end){
+          skipNextPinResetRef.current=true;
+        }
+      }
+      setPin(nextPin);
+      setHover(null);
+      setCompareRestoreSignal({key:restoreSignal.key,value:value.compare??null});
+    }else{
+      setTenorBasis('fixed');
+      setTenorDate(start);
+      setTenorDraft(start);
+      setTenorError('');
+      setMarket(defaultMarket());
+      setColorMode('bond');
+      setLegendMode('issuer');
+      setLegendDefinitions([]);
+      setVolumeOpen(true);
+      setVolume(defaultVolume());
+      setVolumeOrder({bond:[],issuer:[]});
+      setPeriodApplied(null);
+      setPeriodDraft({anchor:end,period:'1'});
+      setPeriodError('');
+      setPricePinDate(null);
+      setPin(null);
+      setHover(null);
+      setCompareRestoreSignal({key:restoreSignal.key,value:null});
+    }
+  },[restoreSignal,start,end,defaultFamily,selected]);
   // A window is valid when ordered and inside the published calendar, not merely inside the
   // DM valuation span: an explicitly applied NO_TRADE-only window must still load.
   const rangeValid=Boolean(start&&end&&start<=end&&start>=selectableBounds.first&&end<=selectableBounds.last);
@@ -192,7 +336,28 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
     return ()=>sourceRequest.current?.abort();
   },[adapter,key,active]);
   const loadedRef=useRef(null);
-  useEffect(()=>{setHover(null);setPin(null)},[selected,start,end]);
+  useEffect(()=>{
+    const prev=prevSelectedRangeRef.current;
+    const changed=prev.selected!==selected||prev.start!==start||prev.end!==end;
+    prevSelectedRangeRef.current={selected,start,end};
+    if(!changed)return;
+    if(skipNextPinResetRef.current){skipNextPinResetRef.current=false;return;}
+    setHover(null);setPin(null);
+  },[selected,start,end]);
+  useEffect(()=>{
+    const nextJson=stateRef?.current?JSON.stringify(stateRef.current):'';
+    if(justRestoredRef.current){
+      justRestoredRef.current=false;
+      snapshotJsonRef.current=nextJson;
+      return;
+    }
+    if(snapshotJsonRef.current&&nextJson&&snapshotJsonRef.current!==nextJson){
+      snapshotJsonRef.current=nextJson;
+      onStateChange?.();
+    }else{
+      snapshotJsonRef.current=nextJson;
+    }
+  },[tenorBasis,tenorDate,market,colorMode,legendMode,legendDefinitions,volumeOpen,volume,volumeOrder,periodApplied,pricePinDate,pin,marketRange,onStateChange,stateRef]);
   useEffect(()=>{setPricePinDate(d=>d&&(d<start||d>end)?null:d)},[start,end]);
   useEffect(()=>{
     if(!active) return;
@@ -448,6 +613,6 @@ export default function Observatory({adapter,meta,selectedMap,shared,active,onRa
       </div>
     </ObservatoryFrame>
     <SourceDrawer open={sourceDrawer.open} rows={sourceDrawer.rows} onClose={()=>setSourceDrawer(previous=>({...previous,open:false}))}/>
-    <ComparePanel adapter={adapter} members={members} active={active} interpolate={market.interpolate} maxGap={market.maxGap} defaultDate={axisEnd}/>
+    <ComparePanel adapter={adapter} members={members} active={active} interpolate={market.interpolate} maxGap={market.maxGap} defaultDate={axisEnd} stateRef={compareStateRef} restoreSignal={compareRestoreSignal} onStateChange={onStateChange}/>
   </article>;
 }

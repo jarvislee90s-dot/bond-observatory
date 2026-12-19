@@ -45,6 +45,135 @@ REQUIRED_FIELDS = {
     "curve_registry": ("curve_id", "family", "tenors_json"),
     "benchmark_curves": ("curve_id", "trade_date", "tenor_years", "yield_pct"),
 }
+DICTIONARY_SHEET = "字段字典"
+# (chinese_table_name, default_source, {col: (chinese_label, unit, note)})
+TABLE_DICTIONARY: dict[str, tuple[str, str, dict[str, tuple[str, str, str]]]] = {
+    "bonds": ("债券基本要素", "DM / Wind", {
+        "bond_code": ("券码", "", "债券代码（含市场后缀，如 .IB / .SH / .SZ）"),
+        "short_name": ("简称", "", "债券简称"),
+        "issuer": ("发行人", "", "发行主体名称"),
+        "market": ("市场", "", "IB 银行间 / SH 上交所 / SZ 深交所 / BJ 北交所"),
+        "category": ("类别", "", "债券类别"),
+        "bond_type": ("品种", "", "债券品种"),
+        "issue_method": ("发行方式", "", "公募 / 私募等"),
+        "issue_date": ("发行日", "", "YYYY-MM-DD"),
+        "interest_start": ("起息日", "", "YYYY-MM-DD"),
+        "first_exercise_date": ("首行权日", "", "YYYY-MM-DD"),
+        "maturity_date": ("到期日", "", "YYYY-MM-DD"),
+        "issue_size_wan": ("发行规模", "万元", "初始发行面额"),
+        "term_structure": ("期限结构", "", "如 3+2"),
+        "callable_flag": ("含权标记", "", "1=含权，0=不含权"),
+        "perpetual_flag": ("永续标记", "", "1=永续，0=非永续"),
+        "cashflow_flag": ("分期还本标记", "", "1=分期还本，0=到期还本"),
+        "historical_terms_json": ("历史条款", "", "JSON 文本"),
+        "waves_json": ("分期还本计划", "", "JSON 文本"),
+        "extra_json": ("附加信息", "", "JSON 文本"),
+        "updated_at": ("更新时间", "", "UTC 时间戳"),
+    }),
+    "dm_valuations": ("DM 每日估值", "DM", {
+        "bond_code": ("券码", "", "关联 bonds.bond_code"),
+        "trade_date": ("估值日期", "", "YYYY-MM-DD"),
+        "clean_price": ("净价", "元", "百元面值净价"),
+        "ytm_pct": ("到期收益率", "%", "YTM 口径"),
+        "yte_pct": ("行权收益率", "%", "YTE 口径"),
+        "tenor_years": ("待偿期", "年", "匹配基准曲线用剩余期限"),
+        "tenor_source": ("期限来源", "", "原始记录或日期推算"),
+        "valuation_source": ("估值来源", "", "具体估值源标记"),
+        "source_json": ("来源明细", "", "逐行原始溯源 JSON"),
+        "imported_at": ("入库时间", "", "UTC 时间戳"),
+    }),
+    "dm_trades": ("DM 逐笔成交", "DM", {
+        "dedup_hash": ("去重键", "", "主键，唯一标识一笔成交"),
+        "bond_code": ("券码", "", "关联 bonds.bond_code"),
+        "trade_date": ("成交日", "", "YYYY-MM-DD"),
+        "trade_time": ("成交时刻", "", "HH:MM:SS"),
+        "channel": ("渠道", "", "经纪商/交易所渠道"),
+        "clean_price": ("净价", "元", "百元面值净价"),
+        "ytm_pct": ("到期收益率", "%", "YTM 口径"),
+        "yte_pct": ("行权收益率", "%", "YTE 口径"),
+        "display_yield_pct": ("显示收益率", "%", "DM 页面展示收益率"),
+        "yield_basis": ("收益率口径", "", "YTM / YTE 等"),
+        "tenor_years": ("待偿期", "年", "成交日剩余期限"),
+        "tenor_source": ("期限来源", "", "原始记录或日期推算"),
+        "volume_wan": ("成交面额", "万元", "单笔成交面额"),
+        "seq_in_bucket": ("同秒序号", "", "同一秒内排序序号"),
+        "price_flag": ("价格标记", "", "净价/收益率异常或特殊标记"),
+        "source_json": ("来源明细", "", "逐行原始溯源 JSON"),
+        "imported_at": ("入库时间", "", "UTC 时间戳"),
+    }),
+    "wind_interbank_daily": ("Wind 银行间日量价", "Wind", {
+        "bond_code": ("券码", "", "关联 bonds.bond_code"),
+        "trade_date": ("日期", "", "YYYY-MM-DD"),
+        "fetch_status": ("查询状态", "", "OK=有成交，NO_TRADE=确认无成交"),
+        "avg_clean_price": ("日均净价", "元", "NO_TRADE 时必须为空"),
+        "face_volume_wan": ("成交面额", "万元", "NO_TRADE 时必须为空"),
+        "amount_wan": ("成交金额", "万元", "NO_TRADE 时必须为空"),
+        "source_label": ("来源标签", "", "逐行数据来源标记"),
+        "source_json": ("来源明细", "", "逐行原始溯源 JSON"),
+        "imported_at": ("入库时间", "", "UTC 时间戳"),
+    }),
+    "dm_exchange_daily": ("DM 交易所日量价", "DM", {
+        "bond_code": ("券码", "", "关联 bonds.bond_code"),
+        "trade_date": ("日期", "", "YYYY-MM-DD"),
+        "avg_clean_price": ("日均净价", "元", "百元面值日均净价"),
+        "face_volume_wan": ("成交面额", "万元", "当日成交面额"),
+        "amount_wan": ("成交金额", "万元", "当日成交金额"),
+        "trade_count": ("成交笔数", "笔", "当日成交笔数"),
+        "source_label": ("来源标签", "", "逐行数据来源标记"),
+        "source_json": ("来源明细", "", "逐行原始溯源 JSON"),
+        "imported_at": ("入库时间", "", "UTC 时间戳"),
+    }),
+    "historical_outstanding": ("历史存续余额", "DM / Wind", {
+        "bond_code": ("券码", "", "关联 bonds.bond_code"),
+        "trade_date": ("日期", "", "YYYY-MM-DD"),
+        "outstanding_wan": ("存续余额", "万元", "统一单位：万元"),
+        "is_approx": ("近似标记", "", "1=近似推算，0=精确值"),
+        "source_label": ("来源标签", "", "逐行数据来源标记（区分 DM / Wind / 推算）"),
+        "imported_at": ("入库时间", "", "UTC 时间戳"),
+    }),
+    "market_calendar": ("交易日历", "公共", {
+        "market": ("市场", "", "IB / SH / SZ / BJ"),
+        "trade_date": ("日期", "", "YYYY-MM-DD"),
+        "is_open": ("是否开市", "", "1=交易日，0=休市"),
+        "source": ("来源", "", "日历数据来源"),
+    }),
+    "curve_registry": ("曲线登记", "公共", {
+        "curve_id": ("曲线编号", "", "主键"),
+        "family": ("曲线族", "", "曲线大类名称"),
+        "curve_type": ("曲线类型", "", "收益率曲线类型"),
+        "tenors_json": ("期限点列表", "", "JSON 数组（单位：年）"),
+        "coverage_end": ("覆盖截止", "", "YYYY-MM-DD"),
+        "updated_at": ("更新时间", "", "UTC 时间戳"),
+    }),
+    "benchmark_curves": ("基准曲线", "中债 / 公共", {
+        "curve_id": ("曲线编号", "", "关联 curve_registry.curve_id"),
+        "trade_date": ("日期", "", "YYYY-MM-DD"),
+        "tenor_years": ("期限", "年", "曲线节点期限"),
+        "yield_pct": ("收益率", "%", "基准收益率"),
+    }),
+}
+
+
+def _chinese_header(table: str, column: str) -> str:
+    meta = TABLE_DICTIONARY.get(table)
+    if not meta:
+        return column
+    entry = meta[2].get(column)
+    if not entry:
+        return column
+    label, unit, _ = entry
+    return f"{label}（{unit}）" if unit else label
+
+
+SHEET_NAME_TO_TABLE: dict[str, str] = {
+    meta[0]: table for table, meta in TABLE_DICTIONARY.items()
+}
+
+
+def _export_sheet_name(table: str, chinese_headers: bool) -> str:
+    if chinese_headers and table in TABLE_DICTIONARY:
+        return TABLE_DICTIONARY[table][0]
+    return table
 # Workbook sheets may omit whole columns. Only fill *absent* columns that the
 # schema declares NOT NULL without a DB-side default; never overwrite cells.
 XLSX_COLUMN_DEFAULTS = {
@@ -142,19 +271,42 @@ def _export_unit_version(source: sqlite3.Connection, bond_codes: list[str] | Non
     return balance_units.detect_unit(source)["version"]
 
 
-def export_package(db_path: Path, fmt: Format, bond_codes: list[str] | None, include_public: bool, out_path: Path) -> Path:
+def export_package(
+    db_path: Path,
+    fmt: Format,
+    bond_codes: list[str] | None,
+    include_public: bool,
+    out_path: Path,
+    tables: list[str] | None = None,
+    chinese_headers: bool = False,
+    include_dictionary: bool = False,
+) -> Path:
     if fmt not in SIZE_LIMITS:
         raise PackageError("Unsupported package format")
+    if tables is not None:
+        if not tables:
+            raise PackageError("At least one table must be selected for export")
+        invalid = [t for t in tables if t not in BUSINESS_TABLES]
+        if invalid:
+            raise PackageError(f"Unsupported export table(s): {', '.join(invalid)}")
+        table_set = set(tables)
+        selected_tables = tuple(t for t in TABLE_ORDER if t in table_set)
+        effective_public = include_public or any(t in PUBLIC_TABLES for t in selected_tables)
+        is_full = bond_codes is None and include_public and len(selected_tables) == len(TABLE_ORDER)
+    else:
+        selected_tables = TABLE_ORDER
+        effective_public = include_public
+        is_full = bond_codes is None and include_public
     source = open_connection(Path(db_path), readonly=True)
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     temporary.unlink(missing_ok=True)
     try:
-        export_unit = _export_unit_version(source, bond_codes, include_public)
+        export_unit = _export_unit_version(source, bond_codes, effective_public)
         if fmt == "sqlite":
             destination = _prepare_package(temporary)
-            mode = "full_snapshot" if bond_codes is None and include_public else "selection"
+            mode = "full_snapshot" if is_full else "selection"
             destination.execute("INSERT INTO schema_meta VALUES('package_mode',?,?)", (mode, _now()))
             # Carry the exported rows' unit version (or DB unit version for full snapshots)
             # in the package metadata.
@@ -162,10 +314,10 @@ def export_package(db_path: Path, fmt: Format, bond_codes: list[str] | None, inc
                 "INSERT INTO schema_meta VALUES(?,?,?)",
                 (balance_units.UNIT_KEY, export_unit, _now()),
             )
-            for table in TABLE_ORDER:
+            for table in selected_tables:
                 columns = _columns(source, table)
                 insert = f"INSERT INTO {table}({','.join(columns)}) VALUES({','.join('?' for _ in columns)})"
-                for query, values in _selected_queries(table, bond_codes, include_public):
+                for query, values in _selected_queries(table, bond_codes, effective_public):
                     cursor = source.execute(query, values)
                     while batch := cursor.fetchmany(1000):
                         destination.executemany(insert, [tuple(row) for row in batch])
@@ -179,14 +331,29 @@ def export_package(db_path: Path, fmt: Format, bond_codes: list[str] | None, inc
             meta_sheet.append(("key", "value", "updated_at"))
             meta_sheet.append(("package_format", "bond_observatory_pkg", _now()))
             meta_sheet.append(("schema_version", "2", _now()))
-            meta_sheet.append(("package_mode", "full_snapshot" if bond_codes is None and include_public else "selection", _now()))
+            meta_sheet.append(("package_mode", "full_snapshot" if is_full else "selection", _now()))
             meta_sheet.append((balance_units.UNIT_KEY, export_unit, _now()))
-            for table in TABLE_ORDER:
+            if chinese_headers:
+                meta_sheet.append(("header_rows", "2", _now()))
+                meta_sheet.append(("header_order", "zh_en", _now()))
+            if include_dictionary:
+                dict_sheet = workbook.create_sheet(DICTIONARY_SHEET)
+                dict_sheet.append(("表英文名", "表中文名", "表默认数据源", "字段英文名", "字段中文名", "单位", "说明 / 口径"))
+                for table in selected_tables:
+                    t_meta = TABLE_DICTIONARY.get(table, (table, "", {}))
+                    for col in _columns(source, table):
+                        c_label, c_unit, c_note = t_meta[2].get(col, (col, "", ""))
+                        dict_sheet.append((table, t_meta[0], t_meta[1], col, c_label, c_unit, c_note))
+            for table in selected_tables:
                 columns = _columns(source, table)
-                sheet = workbook.create_sheet(table)
-                sheet.append(tuple(columns))
+                sheet = workbook.create_sheet(_export_sheet_name(table, chinese_headers))
+                if chinese_headers:
+                    sheet.append(tuple(_chinese_header(table, col) for col in columns))
+                    sheet.append(tuple(columns))
+                else:
+                    sheet.append(tuple(columns))
                 count = 0
-                for query, values in _selected_queries(table, bond_codes, include_public):
+                for query, values in _selected_queries(table, bond_codes, effective_public):
                     cursor = source.execute(query, values)
                     for row in cursor:
                         count += 1
@@ -315,31 +482,40 @@ def _normalize_xlsx(path: Path, output: Path) -> None:
         workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
     except Exception as exc:
         raise PackageError("Invalid xlsx workbook") from exc
-    allowed_sheets = {"schema_meta", *BUSINESS_TABLES}
-    names = set(workbook.sheetnames)
-    if names - allowed_sheets:
+    allowed_sheets = {"schema_meta", DICTIONARY_SHEET, *BUSINESS_TABLES, *SHEET_NAME_TO_TABLE.keys()}
+    raw_names = list(workbook.sheetnames)
+    if set(raw_names) - allowed_sheets:
         workbook.close()
         raise PackageError("Workbook sheets are outside the package whitelist")
-    if "bonds" not in names:
+    sheet_for_table: dict[str, str] = {}
+    for raw_name in raw_names:
+        if raw_name == DICTIONARY_SHEET:
+            continue
+        canonical = SHEET_NAME_TO_TABLE.get(raw_name, raw_name)
+        sheet_for_table[canonical] = raw_name
+    if "bonds" not in sheet_for_table:
         workbook.close()
         raise PackageError("Workbook is missing the bonds sheet")
     destination = _prepare_package(output)
+    skip_chinese_row = False
+    header_order = ""
     try:
         for table in ("schema_meta", *TABLE_ORDER):
-            if table not in names:
+            if table not in sheet_for_table:
                 continue
-            sheet = workbook[table]
+            sheet = workbook[sheet_for_table[table]]
             iterator = sheet.iter_rows(values_only=True)
             try:
-                header = tuple(next(iterator))
+                first_row = tuple(next(iterator))
             except StopIteration:
                 raise PackageError(f"Empty sheet: {table}")
-            indexed = [(position, str(value)) for position, value in enumerate(header) if value is not None]
-            columns = [name for _, name in indexed]
-            if not columns:
-                raise PackageError(f"Empty header row: {table}")
             expected = _columns(destination, table)
             if table == "schema_meta":
+                header = first_row
+                indexed = [(position, str(value)) for position, value in enumerate(header) if value is not None]
+                columns = [name for _, name in indexed]
+                if not columns:
+                    raise PackageError(f"Empty header row: {table}")
                 if not {"key", "value"} <= set(columns):
                     raise PackageError("schema_meta sheet requires key and value columns")
                 if set(columns) - set(expected):
@@ -358,12 +534,31 @@ def _normalize_xlsx(path: Path, output: Path) -> None:
                     key = row.get("key")
                     if key is None or key == "":
                         raise PackageError("schema_meta row is missing a key")
+                    if key == "header_rows" and str(row.get("value", "")).strip() == "2":
+                        skip_chinese_row = True
+                    if key == "header_order":
+                        header_order = str(row.get("value", "")).strip()
                     updated_at = row.get("updated_at")
                     destination.execute(
                         upsert,
                         (key, row.get("value"), updated_at if updated_at not in (None, "") else _now()),
                     )
                 continue
+            first_cols = [str(value) for value in first_row if value is not None]
+            expected_set = set(expected)
+            if header_order == "zh_en" or (first_cols and not (set(first_cols) <= expected_set)):
+                try:
+                    header = tuple(next(iterator))
+                except StopIteration:
+                    raise PackageError(f"Empty header row: {table}")
+                skip_second_row = False
+            else:
+                header = first_row
+                skip_second_row = skip_chinese_row
+            indexed = [(position, str(value)) for position, value in enumerate(header) if value is not None]
+            columns = [name for _, name in indexed]
+            if not columns:
+                raise PackageError(f"Empty header row: {table}")
             if set(columns) - set(expected):
                 raise PackageError(f"Unexpected columns in {table}")
             absent_columns = [field for field in REQUIRED_FIELDS.get(table, ()) if field not in columns]
@@ -373,7 +568,20 @@ def _normalize_xlsx(path: Path, output: Path) -> None:
             insert_columns = [column for column in expected if column in columns or column in defaults]
             insert = f"INSERT INTO {table}({','.join(insert_columns)}) VALUES({','.join('?' for _ in insert_columns)})"
             pending = []
+            expected_zh = tuple(_chinese_header(table, name) for name in columns)
+            first_data_row = True
             for values in iterator:
+                if first_data_row:
+                    first_data_row = False
+                    if skip_second_row:
+                        continue
+                    candidate = tuple(
+                        str(_normalize_scalar(values[position]) or "")
+                        if position < len(values) else ""
+                        for position, _ in indexed
+                    )
+                    if candidate == expected_zh:
+                        continue
                 row = {
                     name: _normalize_scalar(values[position]) if position < len(values) else None
                     for position, name in indexed
@@ -402,7 +610,7 @@ def _normalize_xlsx(path: Path, output: Path) -> None:
                     pending.clear()
             if pending:
                 destination.executemany(insert, pending)
-        missing_tables = [table for table in BUSINESS_TABLES if table not in names]
+        missing_tables = [table for table in BUSINESS_TABLES if table not in sheet_for_table]
         destination.commit()
         # Physically drop tables whose sheets were absent so the package's
         # real schema (not schema_meta) reports them as missing to preview and

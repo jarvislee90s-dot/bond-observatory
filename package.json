@@ -1,0 +1,9 @@
+{
+  "name": "bond-observatory-workspace",
+  "private": true,
+  "scripts": {
+    "tauri:dev": "node ./site/app/node_modules/@tauri-apps/cli/tauri.js dev",
+    "tauri:build": "node ./site/app/node_modules/@tauri-apps/cli/tauri.js build",
+    "sidecar:build": ".\\.venv\\Scripts\\python.exe -m PyInstaller --noconfirm --clean --distpath src-tauri/binaries --workpath .tmp/pyinstaller backend/bond_observatory_sidecar.spec"
+  }
+}

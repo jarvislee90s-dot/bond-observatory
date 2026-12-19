@@ -34,9 +34,9 @@ export function tradeDaysLabel(item) {
 }
 
 export default function DirectoryPanel({
-  items, total, page, loading, search, market, coverage,
+  items, total, page, loading, search, market, coverage, sortBy = 'code', sortDir = 'asc',
   pendingCodes, appliedCodes, activeCode, selectionChanged, offPageCount, ready = true,
-  onSearch, onMarket, onCoverage, onToggle, onTogglePage, onClearPage, onClearAll, onApply, onPage,
+  onSearch, onMarket, onCoverage, onSort, onToggle, onTogglePage, onClearPage, onClearAll, onApply, onPage,
 }) {
   const pending = new Set(pendingCodes);
   const applied = new Set(appliedCodes);
@@ -44,6 +44,17 @@ export default function DirectoryPanel({
   const checkedOnPage = pageCodes.filter(code => pending.has(code)).length;
   const allOnPage = pageCodes.length > 0 && checkedOnPage === pageCodes.length;
   const someOnPage = checkedOnPage > 0 && !allOnPage;
+  const renderSortHeader = (column, label, className = '') => {
+    const active = sortBy === column;
+    const ariaSort = active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none';
+    const indicator = active ? (sortDir === 'asc' ? '↑' : '↓') : '⇅';
+    return <th className={className || undefined} scope="col" aria-sort={ariaSort}>
+      <button type="button" className="dir-sort-btn" data-sort-col={column} onClick={() => onSort?.(column)}>
+        <span>{label}</span>
+        <span className={`dir-sort-icon${active ? ' is-active' : ''}`} aria-hidden="true">{indicator}</span>
+      </button>
+    </th>;
+  };
   return <section className="card" aria-label="债券目录">
     <div className="card-head">
       <div>
@@ -77,11 +88,11 @@ export default function DirectoryPanel({
           <th className="freeze-field freeze-col-0" scope="col">
             <input type="checkbox" aria-label="全选本页" checked={allOnPage} ref={node => { if (node) node.indeterminate = someOnPage; }} disabled={!items.length || !ready} onChange={event => onTogglePage(event.target.checked)}/>
           </th>
-          <th className="freeze-field freeze-col-1" scope="col">代码</th>
-          <th className="freeze-field freeze-col-2" scope="col">简称</th>
-          <th scope="col">发行人</th>
-          <th scope="col">市场</th>
-          <th scope="col" className="num">成交天数</th>
+          {renderSortHeader('code', '代码', 'freeze-field freeze-col-1')}
+          {renderSortHeader('name', '简称', 'freeze-field freeze-col-2')}
+          {renderSortHeader('issuer', '发行人')}
+          {renderSortHeader('market', '市场')}
+          {renderSortHeader('days', '成交天数', 'num')}
           <th scope="col">历史存量口径</th>
           <th scope="col">银行间量价</th>
         </tr></thead>

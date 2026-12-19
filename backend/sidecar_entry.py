@@ -10,13 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import uvicorn
-
-from backend.app.db.bootstrap import bootstrap_cold_start
-from backend.app.main import create_app
-
-
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "mcp":
+        from backend.app.mcp_server import main as mcp_main
+        return mcp_main()
+    import uvicorn
+
+    from backend.app.db.bootstrap import bootstrap_cold_start
+    from backend.app.main import create_app
+
     port = int(os.environ.get("BOND_OBS_PORT", "8765"))
     token = os.environ.get("BOND_OBS_TOKEN", "")
     if not 1024 < port <= 65535:

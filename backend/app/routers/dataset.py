@@ -51,8 +51,28 @@ def _rows(connection: Connection, sql: str, values: list, page: int, page_size: 
 
 
 @router.get("/bonds")
-def bonds(q: str = "", market: str = "", coverage: str = "", page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200), connection: Connection = Depends(database)):
-    return query_basket(connection, {"search": q, "market": market or None, "coverage_filter": coverage or None, "page": page, "page_size": page_size, "sort_metric": "code", "sort_dir": "asc"})
+def bonds(
+    q: str = "",
+    market: str = "",
+    coverage: str = "",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    sort_by: Literal["code", "name", "issuer", "market", "days"] = "code",
+    sort_dir: Literal["asc", "desc"] = "asc",
+    connection: Connection = Depends(database),
+):
+    return query_basket(
+        connection,
+        {
+            "search": q,
+            "market": market or None,
+            "coverage_filter": coverage or None,
+            "page": page,
+            "page_size": page_size,
+            "sort_metric": sort_by,
+            "sort_dir": sort_dir,
+        },
+    )
 
 
 @router.get("/table-bounds")

@@ -442,6 +442,7 @@ def issuer_identity(row: dict) -> dict:
         "full_name": _clean_name(row.get("comFullName")),
         "industry": row.get("dmIndustrySecondName"),
         "urban_invest": row.get("urbanInvest"),
+        "bond_issue_status": row.get("bondIssueStatus"),
     }
 
 
@@ -545,6 +546,29 @@ class DMProvider(BaseProvider):
         self._manager = session_manager
         self.page_size = page_size
         self._transport = transport
+        self._shared_client: DmApiClient | None = None
+        self._target_cache: dict[str, dict] = {}
+
+    def _acquire_client(self, *, force: bool = False) -> DmApiClient:
+        """Reuse a keep-alive HTTP client across windows/bonds to avoid repeated TLS cold starts."""
+        if force or self._shared_client is None:
+            if self._shared_client is not None:
+                try:
+                    self._shared_client.close()
+                except Exception:
+                    pass
+                self._shared_client = None
+            self._shared_client = self._client(force=force)
+        return self._shared_client
+
+    def close(self) -> None:
+        if self._shared_client is not None:
+            try:
+                self._shared_client.close()
+            except Exception:
+                pass
+            self._shared_client = None
+        self._target_cache.clear()
 
     # ------------------------------------------------------------------ health
     def check_health(self) -> ProviderHealth:
@@ -659,21 +683,24 @@ class DMProvider(BaseProvider):
     def search_issuers_only(self, keyword: str, *, limit: int = 20) -> dict:
         """Issuer suggestions only (keyword is never a bond-pool source).
 
-        Maps only ``comInfoWithScore``; bond search results are deliberately discarded so
-        the UI cannot mistake keyword bond hits for an issuer's full detail.
+        Maps only ``comInfoWithScore`` and filters out non-bond-issuing entities
+        (``bondIssueStatus in (0, False)`` such as schools, museums, or equity-only firms).
         """
         keyword = (keyword or "").strip()
         if not keyword:
             raise ValueError("keyword is required")
         limit = max(1, min(int(limit), ISSUER_BOND_LIMIT))
+        raw_limit = min(ISSUER_BOND_LIMIT, max(limit * 3, 100))
         client = self._client()
         try:
-            raw = client.search(keyword, page_size=limit)
+            raw = client.search(keyword, page_size=raw_limit)
         finally:
             client.close()
         issuer_rows = (raw.get("comInfoWithScore") or {}).get("results") or []
         issuers, seen = [], set()
         for row in issuer_rows:
+            if row.get("bondIssueStatus") in (0, False):
+                continue
             identity = issuer_identity(row)
             if not identity.get("full_name") or not identity.get("com_uni_code"):
                 continue
@@ -682,8 +709,10 @@ class DMProvider(BaseProvider):
                 continue
             seen.add(key)
             issuers.append(identity)
-        return {"keyword": keyword, "issuers": issuers, "limit": limit,
-                "complete": len(issuer_rows) < limit}
+            if len(issuers) >= limit:
+                break
+        return {"keyword": keyword, "issuers": issuers[:limit], "limit": limit,
+                "complete": len(issuer_rows) < raw_limit and len(issuers) <= limit}
 
     def search_issuer_bonds(self, issuer_full_name: str, com_uni_code: int, *,
                             limit: int = ISSUER_BOND_LIMIT,
@@ -929,7 +958,9 @@ class DMProvider(BaseProvider):
             raise ValueError("bondCode is required")
         if not start <= end:
             raise ValueError("start must not be after end")
+        expected_dates = params.get("expected_dates")
         return {"bondCode": code, "start": start, "end": end, "windows": dm_windows(start, end),
+                "expected_dates": list(expected_dates) if expected_dates is not None else None,
                 "issue_size_wan": params.get("issue_size_wan"),
                 "expected_com_uni_code": params.get("expected_com_uni_code"),
                 "expected_bond_uni_code": params.get("expected_bond_uni_code")}
@@ -945,20 +976,29 @@ class DMProvider(BaseProvider):
         aborts the bond instead of mistaking a failed extraction for an empty date.
         """
         def fetch(client: DmApiClient) -> dict:
-            results = client.search(query["bondCode"]).get("onshoreBondWithScore", {}).get("results")
-            if not isinstance(results, list):
-                raise ValueError("DM 搜索结果格式异常")
-            target = exact_bond(query["bondCode"], results)
+            code = query["bondCode"]
+            target = self._target_cache.get(code)
+            if target is None:
+                results = client.search(code).get("onshoreBondWithScore", {}).get("results")
+                if not isinstance(results, list):
+                    raise ValueError("DM 搜索结果格式异常")
+                target = exact_bond(code, results)
+                self._target_cache[code] = target
             identity = {key: target[key] for key in ("kind", "bondCode", "comUniCode", "bondUniCode")}
             trades: list[dict] = []
             valuations: list[dict] = []
             valuation_windows: list[dict] = []
             confirm_empty: dict[str, str] = {}
+            expected_dates = query.get("expected_dates")
+            val_page_size = 30 if self._transport is not None else 200
             for lo, hi in query["windows"]:
                 trades.extend(collect_trades(client, identity, lo, hi, page_size=self.page_size))
-                rows, pages = collect_valuation(client, target, lo, hi, "中债", "全部")
+                rows, pages = collect_valuation(client, target, lo, hi, "中债", "全部", page_size=val_page_size)
                 valuations.extend(rows)
-                days = _weekdays(lo, hi)
+                if expected_dates is not None:
+                    days = [day for day in expected_dates if lo <= day <= hi]
+                else:
+                    days = _weekdays(lo, hi)
                 have = {str(r.get("valuationDate") or "") for r in rows}
                 missing_days = [day for day in days if day not in have]
                 if not rows:
@@ -991,25 +1031,16 @@ class DMProvider(BaseProvider):
                     "valuation_query": {"start": query["start"], "end": query["end"]}}
 
         try:
-            client = self._client()
+            client = self._acquire_client()
         except DMAuthRequiredError:
             raise
         try:
-            try:
-                return fetch(client)
-            except DmError as exc:
-                if exc.code != "AUTH_EXPIRED":
-                    raise
-                client.close()
-                client = self._client(force=True)
-                return fetch(client)
-        except DMAuthRequiredError:
-            raise
-        finally:
-            try:
-                client.close()
-            except Exception:
-                pass
+            return fetch(client)
+        except DmError as exc:
+            if exc.code != "AUTH_EXPIRED":
+                raise
+            client = self._acquire_client(force=True)
+            return fetch(client)
 
     def transform_data(self, raw: Any, query: dict) -> NormalizedBatch:
         target = raw["target"]
