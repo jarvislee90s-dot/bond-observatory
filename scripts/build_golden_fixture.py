@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Deterministic golden SQLite fixture + fallback trading calendar builder.
 
-Two modes:
+Modes:
   --source <dir>   Build backend/resources/golden_observatory.sqlite from a local
                    data source (the published release package + pulled DM bundles
                    + the full workbook). All timestamps are frozen; rows are
                    inserted in primary-key order; the final file is vacuumed so
                    the SHA-256 is stable across platforms.
+  --refresh-2027-ib-calendar
+                   Update only the 2027 IB calendar in the checked-in fixtures.
   --verify-only    Verify schema, integrity, mandatory bonds, the three injected
                    boundary conditions, numeric sanity, size and SHA-256. No writes.
 
@@ -35,6 +37,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from backend.app.db.calendar_2027_ib import SOURCE as IB_2027_SOURCE, official_ib_2027
+
 DEFAULT_SOURCE = ROOT / "data" / "releases" / "20261126-three-issuers-45"
 RESOURCES = ROOT / "backend" / "resources"
 DB_PATH = RESOURCES / "golden_observatory.sqlite"
@@ -657,6 +664,7 @@ def _extend_calendar(open_days, closed_days):
         closed_days[m] = (closed_days[m] | (all_closed - open_days[m])) - open_days[m]
     open_days["BJ"] = set(open_days["SH"])
     closed_days["BJ"] = set(closed_days["SH"])
+    _apply_ib_2027(open_days["IB"], closed_days["IB"])
     return open_days, closed_days
 
 
@@ -755,6 +763,57 @@ def _extract_curves(source, manifest):
 # ---------------------------------------------------------------------------
 # build / verify
 # ---------------------------------------------------------------------------
+def _apply_ib_2027(opens, closed):
+    official = official_ib_2027()
+    opens.difference_update(official)
+    closed.difference_update(official)
+    opens.update(day for day, is_open in official.items() if is_open)
+    closed.update(day for day, is_open in official.items() if not is_open)
+
+
+def _calendar_source(market, day):
+    return IB_2027_SOURCE if market == "IB" and day.startswith("2027-") else "fallback"
+
+
+def _write_calendar(document):
+    CALENDAR_PATH.write_text(
+        json.dumps(document, ensure_ascii=False, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+
+
+def refresh_2027_ib_calendar():
+    """Refresh the checked-in sample without fetching/rebuilding any bond data."""
+    from contextlib import closing
+
+    fallback = json.loads(CALENDAR_PATH.read_text(encoding="utf-8"))
+    ib = fallback["markets"]["IB"]
+    opens, closed = set(ib["open"]), set(ib["closed"])
+    _apply_ib_2027(opens, closed)
+    ib.update(open=sorted(opens), closed=sorted(closed))
+    official = official_ib_2027()
+    with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=rw", uri=True)) as db, db:
+        dates = {row[0] for row in db.execute(
+            "SELECT trade_date FROM market_calendar WHERE market='IB' "
+            "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
+        )}
+        if dates != set(official):
+            raise SystemExit("Existing fixture must contain every 2027 IB date")
+        db.executemany(
+            "UPDATE market_calendar SET is_open=?,source=? "
+            "WHERE market='IB' AND trade_date=? AND (is_open!=? OR source!=?)",
+            ((value, IB_2027_SOURCE, day, value, IB_2027_SOURCE) for day, value in official.items()),
+        )
+    _write_calendar(fallback)
+    os.utime(DB_PATH, (FROZEN_FILE_MTIME, FROZEN_FILE_MTIME))
+    digest = _sha256_file(DB_PATH)
+    SHA_PATH.write_text(digest + "\n", encoding="utf-8")
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    manifest.update(file_bytes=DB_PATH.stat().st_size, sha256=digest)
+    MANIFEST_PATH.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    verify()
+
+
 def build(source):
     RESOURCES.mkdir(parents=True, exist_ok=True)
     manifest_src, catalog, shards = _load_release(source)
@@ -776,9 +835,9 @@ def build(source):
     cal_rows = []
     for market in ("IB", "SH", "SZ", "BJ"):
         for day in sorted(open_days[market]):
-            cal_rows.append((market, day, 1, "fallback"))
+            cal_rows.append((market, day, 1, _calendar_source(market, day)))
         for day in sorted(closed_days[market]):
-            cal_rows.append((market, day, 0, "fallback"))
+            cal_rows.append((market, day, 0, _calendar_source(market, day)))
     cal_rows.sort(key=lambda r: (r[0], r[1]))
 
     # fallback_calendar.json
@@ -789,10 +848,7 @@ def build(source):
             for m in ("IB", "SH", "SZ", "BJ")
         },
     }
-    CALENDAR_PATH.write_text(
-        json.dumps(fallback, ensure_ascii=False, separators=(",", ":")) + "\n",
-        encoding="utf-8",
-    )
+    _write_calendar(fallback)
 
     if DB_PATH.exists():
         DB_PATH.unlink()
@@ -873,6 +929,13 @@ def verify():
         meta = dict(db.execute("SELECT key,value FROM schema_meta"))
         if meta.get("schema_version") != "2":
             errors.append("schema_meta schema_version != 2")
+        fixture_ib_2027 = {
+            trade_date: (is_open, source)
+            for trade_date, is_open, source in db.execute(
+                "SELECT trade_date,is_open,source FROM market_calendar WHERE market='IB' "
+                "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
+            )
+        }
         codes = {r[0] for r in db.execute("SELECT bond_code FROM bonds")}
         for c in MANDATORY:
             if c not in codes:
@@ -939,6 +1002,16 @@ def verify():
                 errors.append(f"fallback calendar bounds invalid for {market}: {dates[0] if dates else 'empty'}..{dates[-1] if dates else 'empty'}")
             if set(values.get("open", [])) & set(values.get("closed", [])):
                 errors.append(f"fallback calendar open/closed overlap for {market}")
+    official = official_ib_2027()
+    if fixture_ib_2027 != {day: (flag, IB_2027_SOURCE) for day, flag in official.items()}:
+        errors.append("golden database 2027 IB calendar differs from the official notice")
+    if calendar.get("markets", {}).get("IB"):
+        ib = calendar["markets"]["IB"]
+        for flag, key in ((1, "open"), (0, "closed")):
+            if {day for day in ib[key] if day.startswith("2027-")} != {
+                day for day, value in official.items() if value == flag
+            }:
+                errors.append(f"fallback calendar 2027 IB {key} dates differ from the official notice")
     size = DB_PATH.stat().st_size
     if size > 10 * 1024 * 1024:
         errors.append(f"size {size} > 10 MB")
@@ -966,11 +1039,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--source", type=Path, default=DEFAULT_SOURCE,
                     help="published release directory (contains pages/)")
-    ap.add_argument("--verify-only", action="store_true",
-                    help="only verify the committed fixture")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--verify-only", action="store_true",
+                      help="only verify the committed fixture")
+    mode.add_argument("--refresh-2027-ib-calendar", action="store_true",
+                      help="update only the 2027 IB calendar in the committed fixtures")
     args = ap.parse_args()
     if args.verify_only:
         verify()
+    elif args.refresh_2027_ib_calendar:
+        refresh_2027_ib_calendar()
     else:
         build(args.source)
 

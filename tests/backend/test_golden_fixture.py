@@ -166,3 +166,79 @@ def test_stress_generator_creates_50k_bonds(tmp_path):
         assert len(original) == 24
         daily_rows = connection.execute("SELECT (SELECT count(*) FROM dm_exchange_daily)+(SELECT count(*) FROM wind_interbank_daily)").fetchone()[0]
         assert daily_rows >= 1_000_000
+
+
+def test_2027_ib_cold_start_uses_joint_notice(tmp_path):
+    calendar = json.loads((RESOURCES / "fallback_calendar.json").read_text(encoding="utf-8"))
+    opens = {day for day in calendar["markets"]["IB"]["open"] if day.startswith("2027-")}
+    closed = {day for day in calendar["markets"]["IB"]["closed"] if day.startswith("2027-")}
+    assert (len(opens), len(closed)) == (248, 117)
+    assert {
+        "2027-01-04", "2027-01-05", "2027-01-06", "2027-01-31", "2027-02-04",
+        "2027-02-14", "2027-04-06", "2027-05-08", "2027-06-11", "2027-06-14",
+        "2027-09-13", "2027-09-14", "2027-09-26", "2027-10-08", "2027-10-09",
+    } <= opens
+    assert "2027-06-09" in closed
+    target = bootstrap_cold_start(tmp_path)
+    with sqlite3.connect(target) as db:
+        rows = db.execute(
+            "SELECT trade_date,is_open,source FROM market_calendar "
+            "WHERE market='IB' AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
+        ).fetchall()
+    assert {day for day, is_open, _ in rows if is_open} == opens
+    assert {day for day, is_open, _ in rows if not is_open} == closed
+    assert {source for _, _, source in rows} == {"cfets_cdc_shch_2026-12-21"}
+
+
+def test_2027_ib_warm_start_updates_only_legacy_fallback_and_gap_plan(golden_db, caplog):
+    from contextlib import closing
+
+    from backend.app.db.connection import open_connection
+    from backend.app.providers.gap_planner import compute_bond_gap
+
+    # Restore legacy statuses on a disposable copy; add a conflicting custom
+    # row and a missing date to make sure startup does not overwrite/backfill them.
+    with closing(sqlite3.connect(golden_db)) as db, db:
+        db.executemany(
+            "UPDATE market_calendar SET is_open=?,source=? WHERE market=? AND trade_date=?",
+            [
+                (0, "fallback", "IB", "2027-01-04"), (0, "fallback", "IB", "2027-01-05"),
+                (0, "fallback", "IB", "2027-01-06"), (0, "fallback", "IB", "2027-01-31"),
+                (1, "fallback", "IB", "2027-06-09"), (0, "custom", "IB", "2027-10-08"),
+                (0, "fallback", "SH", "2027-01-04"), (0, "fallback", "IB", "2026-01-05"),
+            ],
+        )
+        db.execute("DELETE FROM market_calendar WHERE market='IB' AND trade_date='2027-10-09'")
+        db.execute("INSERT INTO schema_meta VALUES('user_sentinel','keep','now')")
+
+    with closing(sqlite3.connect(golden_db)) as db:
+        before = db.execute("SELECT market,trade_date,is_open,source FROM market_calendar ORDER BY market,trade_date").fetchall()
+        bonds = db.execute("SELECT * FROM bonds ORDER BY bond_code").fetchall()
+
+    create_app(db_path=golden_db)
+    with closing(open_connection(golden_db)) as db:
+        after = [tuple(row) for row in db.execute("SELECT market,trade_date,is_open,source FROM market_calendar ORDER BY market,trade_date")]
+        assert [tuple(row) for row in db.execute("SELECT * FROM bonds ORDER BY bond_code")] == bonds
+        assert db.execute("SELECT value FROM schema_meta WHERE key='user_sentinel'").fetchone()[0] == "keep"
+        bond = {"bond_code": "232480007.IB", "market": "IB"}
+        for start, end, expected in (
+            ("2027-01-04", "2027-01-06", ["2027-01-04", "2027-01-05", "2027-01-06"]),
+            ("2027-01-31", "2027-01-31", ["2027-01-31"]),
+            ("2027-06-09", "2027-06-09", []),
+        ):
+            assert compute_bond_gap(db, bond, start, end, "DM_WIND", True).wind_ib_missing_dates == expected
+
+    expected = {
+        ("IB", day, is_open, "cfets_cdc_shch_2026-12-21")
+        for day, is_open in (
+            ("2027-01-04", 1), ("2027-01-05", 1), ("2027-01-06", 1),
+            ("2027-01-31", 1), ("2027-06-09", 0),
+        )
+    }
+    # Before the patch, the old fixture also has legacy rows on other changed
+    # dates. After it, all unchanged rows in this synthetic warm copy must stay put.
+    assert set(after) - set(before) == expected
+    assert "2027-10-08" in caplog.text
+    create_app(db_path=golden_db)
+    with closing(sqlite3.connect(golden_db)) as db:
+        assert db.execute("SELECT market,trade_date,is_open,source FROM market_calendar ORDER BY market,trade_date").fetchall() == after
