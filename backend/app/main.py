@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.db.bootstrap import bootstrap_cold_start
+from backend.app.db.calendar_2027_ib import migrate_legacy_ib_2027
 from backend.app.db.connection import enable_wal, open_connection
 from backend.app.paths import resolve_resource_path
 from backend.app.routers import dataset, import_routes, observatory, system, workspaces
@@ -63,6 +64,7 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
     balance_units.maybe_convert_frozen_copy(path)
     connection = open_connection(path)
     try:
+        migrate_legacy_ib_2027(connection)
         import_engine.ensure_import_plan_columns(connection)
         meta = get_meta(connection)
     finally:
