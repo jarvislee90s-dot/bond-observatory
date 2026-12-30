@@ -110,6 +110,7 @@ jobs:
             tests/backend/test_api_security.py \
             tests/backend/test_db_schema.py \
             tests/backend/test_golden_fixture.py \
+            tests/backend/test_exchange_calendar_2027.py \
             tests/backend/test_dataset_sort.py \
             tests/backend/test_wind_template.py \
             tests/backend/test_providers_base_and_gap.py

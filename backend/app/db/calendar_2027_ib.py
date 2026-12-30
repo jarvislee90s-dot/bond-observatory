@@ -44,7 +44,7 @@ def official_ib_2027() -> dict[str, int]:
 
 
 def migrate_legacy_ib_2027(connection: sqlite3.Connection) -> None:
-    """Correct only released fallback rows that still match the old flag.
+    """Correct exact old fallback rows within the caller's calendar transaction.
 
     Do not insert missing dates, reclassify matching dates or overwrite
     authoritative/custom rows. Source + released flag is the available
@@ -53,16 +53,15 @@ def migrate_legacy_ib_2027(connection: sqlite3.Connection) -> None:
     """
     calendar = official_ib_2027()
     corrections = [(f"2027-{day}", calendar[f"2027-{day}"]) for day in _LEGACY_DIFFERENCES]
-    with connection:
-        connection.executemany(
-            "UPDATE market_calendar SET is_open=?,source=? "
-            "WHERE market='IB' AND trade_date=? AND source='fallback' AND is_open=?",
-            ((official, SOURCE, key, 1 - official) for key, official in corrections),
-        )
-        existing = dict(connection.execute(
-            "SELECT trade_date,is_open FROM market_calendar WHERE market='IB' "
-            "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
-        ))
+    connection.executemany(
+        "UPDATE market_calendar SET is_open=?,source=? "
+        "WHERE market='IB' AND trade_date=? AND source='fallback' AND is_open=?",
+        ((official, SOURCE, key, 1 - official) for key, official in corrections),
+    )
+    existing = dict(connection.execute(
+        "SELECT trade_date,is_open FROM market_calendar WHERE market='IB' "
+        "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
+    ))
     conflicts = [key for key, official in corrections if key in existing and existing[key] != official]
     if conflicts:
         _LOGGER.warning("Preserved conflicting non-fallback 2027 IB calendar dates: %s", ", ".join(conflicts))
