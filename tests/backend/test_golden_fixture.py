@@ -205,7 +205,7 @@ def test_2027_ib_warm_start_updates_only_legacy_fallback_and_gap_plan(golden_db,
                 (0, "fallback", "IB", "2027-01-04"), (0, "fallback", "IB", "2027-01-05"),
                 (0, "fallback", "IB", "2027-01-06"), (0, "fallback", "IB", "2027-01-31"),
                 (1, "fallback", "IB", "2027-06-09"), (0, "custom", "IB", "2027-10-08"),
-                (0, "fallback", "SH", "2027-01-04"), (0, "fallback", "IB", "2026-01-05"),
+                (0, "fallback", "SH", "2027-01-31"), (0, "fallback", "IB", "2026-01-05"),
             ],
         )
         db.execute("DELETE FROM market_calendar WHERE market='IB' AND trade_date='2027-10-09'")

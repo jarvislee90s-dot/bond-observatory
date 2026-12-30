@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.db.bootstrap import bootstrap_cold_start
+from backend.app.db.calendar_2027_exchange import migrate_legacy_exchange_2027
 from backend.app.db.calendar_2027_ib import migrate_legacy_ib_2027
 from backend.app.db.connection import enable_wal, open_connection
 from backend.app.paths import resolve_resource_path
@@ -64,9 +65,14 @@ def create_app(db_path: Path | None = None, local_token: str | None = None, on_s
     balance_units.maybe_convert_frozen_copy(path)
     connection = open_connection(path)
     try:
-        migrate_legacy_ib_2027(connection)
         import_engine.ensure_import_plan_columns(connection)
+        # Meta reads calendar date bounds, not open flags. Keep its potentially
+        # large curve queries outside the calendar migration's SQLite write lock.
         meta = get_meta(connection)
+        # One transaction for all four markets, including upgrades from v0.1.0.
+        with connection:
+            migrate_legacy_ib_2027(connection)
+            migrate_legacy_exchange_2027(connection)
     finally:
         connection.close()
     app = FastAPI(title="Bond Observatory Local API", version="2.0")

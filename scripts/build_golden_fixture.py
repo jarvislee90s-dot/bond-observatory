@@ -9,6 +9,8 @@ Modes:
                    the SHA-256 is stable across platforms.
   --refresh-2027-ib-calendar
                    Update only the 2027 IB calendar in the checked-in fixtures.
+  --refresh-2027-exchange-calendar
+                   Update SH/SZ/BJ only, without fetching non-calendar data.
   --verify-only    Verify schema, integrity, mandatory bonds, the three injected
                    boundary conditions, numeric sanity, size and SHA-256. No writes.
 
@@ -40,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.app.db.calendar_2027_exchange import EXCHANGES, exchange_source, official_exchange_2027
 from backend.app.db.calendar_2027_ib import SOURCE as IB_2027_SOURCE, official_ib_2027
 
 DEFAULT_SOURCE = ROOT / "data" / "releases" / "20261126-three-issuers-45"
@@ -608,7 +611,7 @@ def _extract_daily_and_outstanding(codes, shards):
 
 
 def _build_calendar_data(source):
-    """Load the published calendar shards and extend 2019-01-01..2027-12-31."""
+    """Load published open/closed dates for the fallback fixture (starts in 2025)."""
     pages = Path(source) / "pages"
     manifest = _jload(next(pages.glob("snapshot.*.json")))["observatoryManifest"]
     open_days = {m: set() for m in ("IB", "SH", "SZ")}
@@ -624,47 +627,28 @@ def _build_calendar_data(source):
 
 
 def _extend_calendar(open_days, closed_days):
-    """Extend the exchange calendar through 2027-12-31 using weekday holidays.
-
-    The published calendar ends 2026-11-26. We extend with weekdays minus a
-    fixed list of PRC public holidays for 2026-12 and 2027 (deterministic,
-    documented). BJ mirrors SH/SZ.
-    """
+    """Keep historical shard precedence; use each venue's official 2027 notice."""
     from datetime import date, timedelta
 
-    holidays = {
-        # 2026-12 (none beyond the published range)
-        # 2027 statutory holidays (weekday portions only; weekends already excluded)
-        "2027-01-01", "2027-01-04", "2027-01-05", "2027-01-06",  # New Year
-        "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10",  # Spring Festival
-        "2027-02-11", "2027-02-12",
-        "2027-04-05", "2027-04-06",  # Qingming
-        "2027-05-03", "2027-05-04", "2027-05-05",  # Labour Day
-        "2027-06-11", "2027-06-14",  # Dragon Boat
-        "2027-09-13", "2027-09-14", "2027-09-15",  # Mid-Autumn
-        "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06",  # National Day
-        "2027-10-07", "2027-10-08",
-    }
     day = date(2025, 1, 1)
-    end = date(2027, 12, 31)
+    end = date(2026, 12, 31)
     all_open = set(); all_closed = set()
     while day <= end:
         iso = day.isoformat()
         weekday = day.weekday() < 5
-        if iso in holidays:
-            all_closed.add(iso)
-        elif weekday:
+        if weekday:
             all_open.add(iso)
         else:
             all_closed.add(iso)
         day += timedelta(days=1)
-    # published days take precedence
+    # Historical (2025/26) feed: BJ mirrored SH in the original fixture.
     for m in ("IB", "SH", "SZ"):
         open_days[m] = (open_days[m] | (all_open - closed_days[m])) - closed_days[m]
         closed_days[m] = (closed_days[m] | (all_closed - open_days[m])) - open_days[m]
     open_days["BJ"] = set(open_days["SH"])
     closed_days["BJ"] = set(closed_days["SH"])
-    _apply_ib_2027(open_days["IB"], closed_days["IB"])
+    for market in ("IB", *EXCHANGES):
+        _apply_official(open_days[market], closed_days[market], _official_2027(market))
     return open_days, closed_days
 
 
@@ -763,8 +747,11 @@ def _extract_curves(source, manifest):
 # ---------------------------------------------------------------------------
 # build / verify
 # ---------------------------------------------------------------------------
-def _apply_ib_2027(opens, closed):
-    official = official_ib_2027()
+def _official_2027(market):
+    return official_ib_2027() if market == "IB" else official_exchange_2027(market)
+
+
+def _apply_official(opens, closed, official):
     opens.difference_update(official)
     closed.difference_update(official)
     opens.update(day for day, is_open in official.items() if is_open)
@@ -772,7 +759,9 @@ def _apply_ib_2027(opens, closed):
 
 
 def _calendar_source(market, day):
-    return IB_2027_SOURCE if market == "IB" and day.startswith("2027-") else "fallback"
+    if not day.startswith("2027-"):
+        return "fallback"
+    return IB_2027_SOURCE if market == "IB" else exchange_source(market)
 
 
 def _write_calendar(document):
@@ -782,28 +771,30 @@ def _write_calendar(document):
     )
 
 
-def refresh_2027_ib_calendar():
-    """Refresh the checked-in sample without fetching/rebuilding any bond data."""
+def refresh_2027_calendar(markets):
+    """Update only selected 2027 fixture calendars; never fetch bond data."""
     from contextlib import closing
 
     fallback = json.loads(CALENDAR_PATH.read_text(encoding="utf-8"))
-    ib = fallback["markets"]["IB"]
-    opens, closed = set(ib["open"]), set(ib["closed"])
-    _apply_ib_2027(opens, closed)
-    ib.update(open=sorted(opens), closed=sorted(closed))
-    official = official_ib_2027()
     with closing(sqlite3.connect(f"{DB_PATH.resolve().as_uri()}?mode=rw", uri=True)) as db, db:
-        dates = {row[0] for row in db.execute(
-            "SELECT trade_date FROM market_calendar WHERE market='IB' "
-            "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
-        )}
-        if dates != set(official):
-            raise SystemExit("Existing fixture must contain every 2027 IB date")
-        db.executemany(
-            "UPDATE market_calendar SET is_open=?,source=? "
-            "WHERE market='IB' AND trade_date=? AND (is_open!=? OR source!=?)",
-            ((value, IB_2027_SOURCE, day, value, IB_2027_SOURCE) for day, value in official.items()),
-        )
+        for market in markets:
+            official = _official_2027(market)
+            dates = {row[0] for row in db.execute(
+                "SELECT trade_date FROM market_calendar WHERE market=? "
+                "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'", (market,)
+            )}
+            if dates != set(official):
+                raise SystemExit(f"Existing fixture must contain every 2027 {market} date")
+            item = fallback["markets"][market]
+            opens, closed = set(item["open"]), set(item["closed"])
+            _apply_official(opens, closed, official)
+            item.update(open=sorted(opens), closed=sorted(closed))
+            source = _calendar_source(market, "2027-01-01")
+            db.executemany(
+                "UPDATE market_calendar SET is_open=?,source=? "
+                "WHERE market=? AND trade_date=? AND (is_open!=? OR source!=?)",
+                ((flag, source, market, day, flag, source) for day, flag in official.items()),
+            )
     _write_calendar(fallback)
     os.utime(DB_PATH, (FROZEN_FILE_MTIME, FROZEN_FILE_MTIME))
     digest = _sha256_file(DB_PATH)
@@ -929,13 +920,10 @@ def verify():
         meta = dict(db.execute("SELECT key,value FROM schema_meta"))
         if meta.get("schema_version") != "2":
             errors.append("schema_meta schema_version != 2")
-        fixture_ib_2027 = {
-            trade_date: (is_open, source)
-            for trade_date, is_open, source in db.execute(
-                "SELECT trade_date,is_open,source FROM market_calendar WHERE market='IB' "
-                "AND trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
-            )
-        }
+        fixture_2027 = {(market, day): (flag, source) for market, day, flag, source in db.execute(
+            "SELECT market,trade_date,is_open,source FROM market_calendar "
+            "WHERE trade_date BETWEEN '2027-01-01' AND '2027-12-31'"
+        )}
         codes = {r[0] for r in db.execute("SELECT bond_code FROM bonds")}
         for c in MANDATORY:
             if c not in codes:
@@ -1002,16 +990,17 @@ def verify():
                 errors.append(f"fallback calendar bounds invalid for {market}: {dates[0] if dates else 'empty'}..{dates[-1] if dates else 'empty'}")
             if set(values.get("open", [])) & set(values.get("closed", [])):
                 errors.append(f"fallback calendar open/closed overlap for {market}")
-    official = official_ib_2027()
-    if fixture_ib_2027 != {day: (flag, IB_2027_SOURCE) for day, flag in official.items()}:
-        errors.append("golden database 2027 IB calendar differs from the official notice")
-    if calendar.get("markets", {}).get("IB"):
-        ib = calendar["markets"]["IB"]
+    for market in ("IB", *EXCHANGES):
+        official = _official_2027(market)
+        expected_rows = {day: (flag, _calendar_source(market, day)) for day, flag in official.items()}
+        if {day: row for (m, day), row in fixture_2027.items() if m == market} != expected_rows:
+            errors.append(f"golden database 2027 {market} calendar differs from the official notice")
+        item = calendar.get("markets", {}).get(market, {})
         for flag, key in ((1, "open"), (0, "closed")):
-            if {day for day in ib[key] if day.startswith("2027-")} != {
+            if sorted(day for day in item.get(key, []) if day.startswith("2027-")) != sorted(
                 day for day, value in official.items() if value == flag
-            }:
-                errors.append(f"fallback calendar 2027 IB {key} dates differ from the official notice")
+            ):
+                errors.append(f"fallback calendar 2027 {market} {key} dates differ from the official notice")
     size = DB_PATH.stat().st_size
     if size > 10 * 1024 * 1024:
         errors.append(f"size {size} > 10 MB")
@@ -1044,11 +1033,15 @@ def main():
                       help="only verify the committed fixture")
     mode.add_argument("--refresh-2027-ib-calendar", action="store_true",
                       help="update only the 2027 IB calendar in the committed fixtures")
+    mode.add_argument("--refresh-2027-exchange-calendar", action="store_true",
+                      help="update only the official 2027 SH/SZ/BJ calendars in the committed fixtures")
     args = ap.parse_args()
     if args.verify_only:
         verify()
     elif args.refresh_2027_ib_calendar:
-        refresh_2027_ib_calendar()
+        refresh_2027_calendar(("IB",))
+    elif args.refresh_2027_exchange_calendar:
+        refresh_2027_calendar(EXCHANGES)
     else:
         build(args.source)
 
